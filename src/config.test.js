@@ -51,6 +51,11 @@ describe('isAllowedAudioUrl', () => {
     expect(isAllowedAudioUrl('https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3')).toBe(
       true
     )
+    expect(isAllowedAudioUrl('https://cdn.mp3quran.net/audio/mishary-alafasy/r1/001.mp3')).toBe(
+      true
+    )
+    // The timing API host serves JSON, not playable audio.
+    expect(isAllowedAudioUrl('https://www.mp3quran.net/audio/a.mp3')).toBe(false)
   })
 
   it('rejects non-https, unknown hosts, and garbage', () => {

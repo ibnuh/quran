@@ -11,7 +11,7 @@ A clean, focused Quran reader and audio player with synchronized word-by-word hi
 ## Features
 
 - **Word-by-word highlighting** - follows along with the recitation using word-level timing data at ~60fps precision
-- **30+ reciters** - full surah audio via QuranCDN with per-verse fallback via AlQuran Cloud
+- **30+ reciters** - full surah audio via QuranCDN, falling back to mp3quran.net full surah audio, then per-verse audio via AlQuran Cloud and EveryAyah
 - **55+ translations in 28 languages** - English, Arabic, French, German, Turkish, Urdu, Indonesian, and more
 - **Search** - find any surah by name or number, jump to a reference like 2:255, match verses in the current surah by translation or Arabic text, or search the whole Quran (Arabic and translations, via the quran.com search API; needs a connection)
 - **Shareable deep links** - every verse has a canonical URL (`/2/255`); open it to jump straight there
@@ -95,6 +95,8 @@ Built for Cloudflare Pages. Includes `_redirects` for SPA routing and `_headers`
 
 - [AlQuran Cloud](https://alquran.cloud) - Quran text, translations, per-verse audio
 - [Quran.com / QDC](https://quran.com) - full surah audio, word-level timing segments
+- [mp3quran.net](https://mp3quran.net) - fallback full surah audio with ayah-level timings
+- [EveryAyah](https://everyayah.com) - last-resort per-verse audio
 - [Quran Foundation](https://verses.quran.foundation) - Uthmanic Hafs font
 - [Google Fonts](https://fonts.google.com) - Amiri and Amiri Quran typefaces
 

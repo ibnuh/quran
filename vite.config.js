@@ -122,6 +122,16 @@ export default defineConfig({
             }
           },
           {
+            // mp3quran.net ayah timings for its full-surah audio.
+            urlPattern: /^https:\/\/www\.mp3quran\.net\/api\/.*/i,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'mp3quran-api',
+              expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 * 7 },
+              networkTimeoutSeconds: 10
+            }
+          },
+          {
             // Whole-Quran search: never cache type-ahead queries, so they cannot
             // evict surah text from the quran-com-api cache below.
             urlPattern: /^https:\/\/api\.quran\.com\/api\/v4\/search\b.*/i,
@@ -138,8 +148,9 @@ export default defineConfig({
             }
           },
           {
-            // Full-surah MP3s (qurancdn) and the verse.quran.com mirror.
-            urlPattern: /^https:\/\/(download\.quranicaudio\.com|verses\.quran\.com)\/.*/i,
+            // Full-surah MP3s (qurancdn and mp3quran) and the verse.quran.com mirror.
+            urlPattern:
+              /^https:\/\/(download\.quranicaudio\.com|verses\.quran\.com|cdn\.mp3quran\.net)\/.*/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'quran-audio-files',
