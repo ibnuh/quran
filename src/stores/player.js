@@ -26,7 +26,7 @@ function compose(kind, ...parts) {
   const out = {}
   for (const part of parts) {
     for (const key of Object.keys(part)) {
-      if (key in out) {
+      if (Object.hasOwn(out, key)) {
         throw new Error(`usePlayerStore: duplicate ${kind} "${key}"`)
       }
     }
