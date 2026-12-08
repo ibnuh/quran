@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { usePlayerStore } from './player.js'
 import { cacheSurah } from '../services/api.js'
+import { downloadManifestUrl, readDownloadManifest } from '../utils/offlineDownloads.js'
+import { createFakeCacheStorage } from '../test-utils/fakeCacheStorage.js'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -795,5 +797,107 @@ describe('everyayah fallback audio', () => {
     store.playbackMode = 'verse'
     store.audioUrls = store.everyAyahUrls()
     expect(store.useEveryAyahAudio()).toBe(false)
+  })
+})
+
+describe('offline download cache', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const VERSE_URLS = [
+    'https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3',
+    'https://cdn.islamic.network/quran/audio/128/ar.alafasy/2.mp3'
+  ]
+
+  function loadedVerseStore() {
+    const store = usePlayerStore()
+    store.currentSurahNum = 1
+    store.currentReciter = 'alafasy'
+    store.verses = [
+      { number: 1, text: 'a b' },
+      { number: 2, text: 'c d' }
+    ]
+    store.translationVerses = [{ text: 'one' }, { text: 'two' }]
+    store.playbackMode = 'verse'
+    store.audioUrls = VERSE_URLS
+    return store
+  }
+
+  it('stores each file once in the download cache, with a text and timing manifest', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    // Streaming already cached the first verse; the download must take it over.
+    await (await fake.open('quran-verse-audio-files')).put(VERSE_URLS[0], new Response('old'))
+    const persist = vi.fn(async () => true)
+    vi.stubGlobal('navigator', { ...navigator, storage: { persist } })
+    const fetchMock = vi.fn(async () => new Response('mp3'))
+    vi.stubGlobal('fetch', fetchMock)
+    const store = loadedVerseStore()
+
+    await store.downloadCurrentSurah()
+
+    expect(store.downloadError).toBe(false)
+    expect(persist).toHaveBeenCalled()
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init.cache).toBe('no-store')
+    }
+    expect(fake.urls('quran-audio-downloads')).toEqual([
+      ...VERSE_URLS,
+      downloadManifestUrl('alafasy', 1)
+    ])
+    expect(fake.urls('quran-verse-audio-files')).toEqual([])
+    expect(fake.urls('quran-audio-files')).toEqual([])
+    const manifest = await readDownloadManifest('alafasy', 1)
+    expect(manifest).toMatchObject({
+      translation: store.currentTranslation,
+      playbackMode: 'verse',
+      audioUrls: VERSE_URLS,
+      verses: store.verses,
+      translationVerses: store.translationVerses
+    })
+  })
+
+  it('removes the manifest and every file even when the surah is not loaded', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    vi.stubGlobal('fetch', async () => new Response('mp3'))
+    const store = loadedVerseStore()
+    await store.downloadCurrentSurah()
+
+    store.currentSurahNum = 2
+    store.playbackMode = null
+    store.audioUrls = []
+    await store.removeDownload(1)
+
+    expect(store.downloadedSurahs).toEqual([])
+    expect(fake.urls('quran-audio-downloads')).toEqual([])
+  })
+
+  it('opens a downloaded surah from the manifest without the network', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    vi.stubGlobal('fetch', async () => new Response('mp3'))
+    const store = loadedVerseStore()
+    await store.downloadCurrentSurah()
+
+    setActivePinia(createPinia())
+    const fresh = usePlayerStore()
+    fresh.currentSurahNum = 1
+    fresh.currentReciter = 'alafasy'
+    fresh.downloadedSurahs = [{ reciter: 'alafasy', surah: 1 }]
+    const offlineFetch = vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    vi.stubGlobal('fetch', offlineFetch)
+
+    await fresh.loadSurah()
+    await vi.waitFor(() => expect(fresh.canPlayAudio).toBe(true))
+
+    expect(offlineFetch).not.toHaveBeenCalled()
+    expect(fresh.error).toBe(null)
+    expect(fresh.verses.map(v => v.number)).toEqual([1, 2])
+    expect(fresh.playbackMode).toBe('verse')
+    expect(fresh.audioUrls).toEqual(VERSE_URLS)
   })
 })

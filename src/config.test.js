@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
+  AUDIO_DOWNLOAD_CACHE_NAME,
+  AUDIO_RUNTIME_CACHE_NAMES,
   getResponsiveDefaults,
   getPreloadCount,
   isAllowedAudioUrl,
@@ -64,5 +68,19 @@ describe('isAllowedAudioUrl', () => {
         null
       ])
     ).toEqual(['https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3'])
+  })
+})
+
+describe('audio cache names', () => {
+  it('keeps the download cache out of the runtime caches purged on update', () => {
+    expect(AUDIO_RUNTIME_CACHE_NAMES).not.toContain(AUDIO_DOWNLOAD_CACHE_NAME)
+  })
+
+  it('matches the cache names inlined in the service worker config', () => {
+    const viteConfig = readFileSync(resolve(process.cwd(), 'vite.config.js'), 'utf8')
+    expect(viteConfig).toContain(`cacheName: '${AUDIO_DOWNLOAD_CACHE_NAME}'`)
+    for (const name of AUDIO_RUNTIME_CACHE_NAMES) {
+      expect(viteConfig).toContain(`cacheName: '${name}'`)
+    }
   })
 })
