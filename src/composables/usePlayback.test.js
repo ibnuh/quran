@@ -272,7 +272,7 @@ describe('usePlayback source fallback', () => {
 
   // Mirrors store.switchToFallbackAudio: mp3quran (async, full surah), then
   // everyayah (sync, per verse), each once per load.
-  function setup(storeOverrides = {}, { mp3quranOk = true } = {}) {
+  function setup(storeOverrides = {}, { mp3quranOk = true, afterMp3quran = null } = {}) {
     let releaseMp3quran
     const mp3quranGate = new Promise(resolve => {
       releaseMp3quran = resolve
@@ -303,6 +303,7 @@ describe('usePlayback source fallback', () => {
           this.audioFallbackPending = false
           if (mp3quranOk) {
             this.audioUrl = MP3QURAN_URL
+            afterMp3quran?.()
             return true
           }
         }
@@ -390,6 +391,22 @@ describe('usePlayback source fallback', () => {
     await settle()
     expect(store.switchToFallbackAudio).toHaveBeenCalledTimes(1)
     expect(audio.playAt).toHaveBeenCalledWith(MP3QURAN_URL, 0)
+  })
+
+  it('keeps the play request when the new source fails while preloading', async () => {
+    // The new mp3quran file can fail (wantsPlayback false, from a preload)
+    // before the switch the user's play request started gets to resume.
+    let failNow
+    const { store, audio, fail, settle } = setup(
+      {},
+      { afterMp3quran: () => failNow(MP3QURAN_URL, { wantsPlayback: false }) }
+    )
+    failNow = fail
+    expect(fail('https://audio.test/1.mp3', { wantsPlayback: true })).toBe(true)
+    await settle()
+    expect(store.playbackMode).toBe('verse')
+    expect(audio.loadAndPlay).toHaveBeenCalledWith(fallbackUrls[0])
+    expect(audio.loadAndPlay).toHaveBeenCalledTimes(1)
   })
 
   it('ignores failures of a stale source', () => {

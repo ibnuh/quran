@@ -66,6 +66,9 @@ export function usePlayback(store, audio, options = {}) {
   // per load, see store.switchToFallbackAudio) and carry on from the current
   // verse. The handler must answer synchronously, so it claims the failure and
   // resumes once the switch, which may fetch timings, settles.
+  // Play intent of the failures since the last resume. Sticky until consumed:
+  // the new source can fail while it is only being preloaded (wantsPlayback
+  // false) before the switch that the user's play request started resumes.
   let fallbackWantsPlayback = false
 
   function resumeOnNewSource(wantsPlayback) {
@@ -108,7 +111,7 @@ export function usePlayback(store, audio, options = {}) {
       if (!store.nextAudioFallback()) {
         return false
       }
-      fallbackWantsPlayback = wantsPlayback
+      fallbackWantsPlayback = fallbackWantsPlayback || wantsPlayback
       void store.switchToFallbackAudio().then(switched => {
         const play = fallbackWantsPlayback
         fallbackWantsPlayback = false
