@@ -3,7 +3,13 @@ import { createPinia } from 'pinia'
 import { registerSW } from 'virtual:pwa-register'
 import router from './router/index.js'
 import App from './App.vue'
-import { i18n, setUiLocale, detectUiLocale } from './i18n/index.js'
+import {
+  i18n,
+  setUiLocale,
+  detectUiLocale,
+  isLocaleLoaded,
+  loadLocaleMessages
+} from './i18n/index.js'
 import './assets/styles/main.css'
 import { shouldAnnounceServiceWorkerUpdate } from './utils/swAudio.js'
 
@@ -12,12 +18,18 @@ import { shouldAnnounceServiceWorkerUpdate } from './utils/swAudio.js'
 // OS/PWA status bar never snapshots the default green. The store re-applies on load.
 
 // Apply the saved or detected UI language (and RTL direction) before mount.
+let initialLocale = 'en'
 try {
   const saved = JSON.parse(localStorage.getItem('quran-player-prefs') || '{}')
-  setUiLocale(saved.uiLanguage || detectUiLocale())
+  initialLocale = setUiLocale(saved.uiLanguage || detectUiLocale())
 } catch {
-  setUiLocale('en')
+  initialLocale = setUiLocale('en')
 }
+
+// Non-English messages are a separate chunk. Wait for it before mounting so
+// the first paint is already in the right language, but never block the app:
+// a failed or stalled load mounts in English.
+const LOCALE_LOAD_TIMEOUT = 3000
 
 // Capture PWA install prompt globally (fires before components mount)
 window.addEventListener('beforeinstallprompt', e => {
@@ -29,7 +41,14 @@ const app = createApp(App)
 app.use(createPinia())
 app.use(router)
 app.use(i18n)
-app.mount('#app')
+if (isLocaleLoaded(initialLocale)) {
+  app.mount('#app')
+} else {
+  Promise.race([
+    loadLocaleMessages(initialLocale),
+    new Promise(resolve => setTimeout(resolve, LOCALE_LOAD_TIMEOUT))
+  ]).then(() => app.mount('#app'))
+}
 
 // PWA update prompt. registerType: 'prompt' + skipWaiting:false means a new worker
 // stays waiting until the user accepts. Do NOT reload on controllerchange here:
