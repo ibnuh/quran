@@ -25,7 +25,7 @@ async function onUpdateAvailable(e) {
     return
   }
 
-  let registration = null
+  let registration
   try {
     registration = await navigator.serviceWorker?.getRegistration()
   } catch {

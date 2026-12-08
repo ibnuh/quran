@@ -25,7 +25,7 @@ function legacyCopy(text) {
   document.body.appendChild(el)
   const selection = document.getSelection()
   const priorRange = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null
-  let ok = false
+  let ok
   try {
     el.select()
     ok = document.execCommand('copy')
