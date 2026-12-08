@@ -15,9 +15,6 @@ export default defineConfig({
     environment: 'happy-dom',
     include: ['src/**/*.{test,spec}.js'],
     globals: true,
-    poolOptions: {
-      forks: { execArgv },
-      threads: { execArgv }
-    }
+    execArgv
   }
 })
