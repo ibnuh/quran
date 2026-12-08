@@ -300,7 +300,8 @@ useSeo(store)
 
 onMounted(async () => {
   // If we just accepted a PWA update, drop stale audio runtime caches again in
-  // case the previous SW still served them during activation.
+  // case the previous SW still served them during activation. Explicit
+  // downloads live in their own cache and survive this.
   try {
     const { consumeSwJustUpdated, clearAudioRuntimeCaches } = await import('../utils/swAudio.js')
     if (consumeSwJustUpdated()) {
@@ -311,6 +312,8 @@ onMounted(async () => {
   }
 
   store.loadPreferences()
+  // Keep the downloads list honest about what is actually cached.
+  void store.reconcileDownloads()
 
   // A deep link (/2/255 or ?surah=36) takes precedence over restored prefs.
   const { surah, ayah } = deepLink.initial()

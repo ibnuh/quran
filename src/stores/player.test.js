@@ -4,6 +4,7 @@ import { usePlayerStore } from './player.js'
 import { cacheSurah } from '../services/api.js'
 import { downloadManifestUrl, readDownloadManifest } from '../utils/offlineDownloads.js'
 import { createFakeCacheStorage } from '../test-utils/fakeCacheStorage.js'
+import { clearAudioRuntimeCaches } from '../utils/swAudio.js'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -899,5 +900,69 @@ describe('offline download cache', () => {
     expect(fresh.verses.map(v => v.number)).toEqual([1, 2])
     expect(fresh.playbackMode).toBe('verse')
     expect(fresh.audioUrls).toEqual(VERSE_URLS)
+  })
+})
+
+describe('reconcileDownloads', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const URL_36 = 'https://download.quranicaudio.com/quran/mock/036.mp3'
+
+  async function seedDownload(fake, reciter, surah, url) {
+    const cache = await fake.open('quran-audio-downloads')
+    await cache.put(url, new Response('mp3'))
+    await cache.put(
+      downloadManifestUrl(reciter, surah),
+      new Response(JSON.stringify({ playbackMode: 'full', audioUrl: url }))
+    )
+  }
+
+  it('drops entries whose files are gone, e.g. after an app update purge', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    await seedDownload(fake, 'alafasy', 36, URL_36)
+    // A legacy download in the runtime cache, then purged by a SW update.
+    await (await fake.open('quran-audio-files')).put('https://x/067.mp3', new Response('x'))
+    await clearAudioRuntimeCaches()
+
+    const store = usePlayerStore()
+    store.downloadedSurahs = [
+      { reciter: 'alafasy', surah: 36 },
+      { reciter: 'alafasy', surah: 67 }
+    ]
+    await store.reconcileDownloads()
+
+    expect(store.downloadedSurahs).toEqual([{ reciter: 'alafasy', surah: 36 }])
+  })
+
+  it('drops an entry when one of its audio files was evicted', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    await seedDownload(fake, 'alafasy', 36, URL_36)
+    await (await fake.open('quran-audio-downloads')).delete(URL_36)
+
+    const store = usePlayerStore()
+    store.downloadedSurahs = [{ reciter: 'alafasy', surah: 36 }]
+    await store.reconcileDownloads()
+
+    expect(store.downloadedSurahs).toEqual([])
+  })
+
+  it('keeps entries when the Cache API is unavailable or fails', async () => {
+    const store = usePlayerStore()
+    store.downloadedSurahs = [{ reciter: 'alafasy', surah: 36 }]
+    vi.stubGlobal('caches', undefined)
+    await store.reconcileDownloads()
+    expect(store.downloadedSurahs).toEqual([{ reciter: 'alafasy', surah: 36 }])
+
+    vi.stubGlobal('caches', {
+      async open() {
+        throw new Error('blocked')
+      }
+    })
+    await store.reconcileDownloads()
+    expect(store.downloadedSurahs).toEqual([{ reciter: 'alafasy', surah: 36 }])
   })
 })

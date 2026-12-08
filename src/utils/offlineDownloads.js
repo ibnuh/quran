@@ -83,6 +83,34 @@ export async function deleteDownload(reciter, surah) {
   }
 }
 
+// Whether a download's manifest and every audio file it lists are cached.
+// Returns null when that cannot be checked (no Cache API, or a cache error),
+// so callers never drop a download they could not verify.
+export async function isDownloadComplete(reciter, surah) {
+  const cache = await openDownloadCache()
+  if (!cache) {
+    return null
+  }
+  try {
+    const res = await cache.match(downloadManifestUrl(reciter, surah))
+    if (!res) {
+      return false
+    }
+    const urls = manifestAudioUrls(await res.json())
+    if (!urls.length) {
+      return false
+    }
+    for (const url of urls) {
+      if (!(await cache.match(url, { ignoreVary: true }))) {
+        return false
+      }
+    }
+    return true
+  } catch {
+    return null
+  }
+}
+
 // Ask the browser not to evict our storage under pressure. Best-effort.
 export async function requestPersistentStorage() {
   try {

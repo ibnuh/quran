@@ -17,6 +17,7 @@ import {
   saveDownloadManifest,
   readDownloadManifest,
   deleteDownload,
+  isDownloadComplete,
   manifestAudioUrls,
   requestPersistentStorage
 } from '../utils/offlineDownloads.js'
@@ -892,6 +893,27 @@ export const usePlayerStore = defineStore('player', {
         this.downloadProgress = null
         downloadAbortController = null
       }
+    },
+
+    // Drop downloads whose files are no longer cached (cleared site data, or
+    // downloads made before the download cache existed, whose files lived in
+    // the runtime caches that an app update purges). Unverifiable entries stay.
+    async reconcileDownloads() {
+      const entries = [...this.downloadedSurahs]
+      const missing = []
+      for (const entry of entries) {
+        if (this.downloadingSurah === entry.surah) {
+          continue
+        }
+        if ((await isDownloadComplete(entry.reciter, entry.surah)) === false) {
+          missing.push(entry)
+        }
+      }
+      if (!missing.length) {
+        return
+      }
+      this.downloadedSurahs = this.downloadedSurahs.filter(d => !missing.includes(d))
+      this.savePreferences()
     },
 
     // Cancel an in-flight offline download. Already fetched files stay cached,

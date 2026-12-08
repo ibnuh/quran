@@ -17,6 +17,7 @@ export function notifyBeforeSwUpdate() {
 
 /**
  * Drop Workbox runtime caches that hold full-surah / per-verse MP3s.
+ * Explicit offline downloads (AUDIO_DOWNLOAD_CACHE_NAME) are kept.
  * After a service-worker update, CacheFirst + range responses for the same URL
  * can leave the media demuxer unable to read mid-file seeks until a hard reload.
  */
