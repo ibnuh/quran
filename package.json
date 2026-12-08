@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "vite",
@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@vue/devtools-api": "^8.2.1",
-    "isomorphic-dompurify": "^3.22.0",
+    "isomorphic-dompurify": "^4.10.0",
     "pinia": "^4.1.0",
     "vue": "^3.5.47",
     "vue-i18n": "^11.4.27",
