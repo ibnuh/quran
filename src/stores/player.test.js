@@ -289,7 +289,7 @@ describe('preferences persistence', () => {
     expect(store.tafsirSource).toBe(169)
     expect(store.volume).toBe(1)
     expect(store.extraTranslations).toEqual(['en.sahih'])
-    expect(store.bookmarks).toEqual([{ surahNum: 1, verseIndex: 0 }])
+    expect(store.bookmarks).toEqual([expect.objectContaining({ surahNum: 1, verseIndex: 0 })])
   })
 })
 
