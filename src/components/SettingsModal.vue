@@ -42,7 +42,7 @@ function selectTab(id) {
 }
 
 function onTabKeydown(event, index) {
-  let next = index
+  let next
   // Per WAI-ARIA tabs, horizontal arrows follow the visual layout, so they
   // swap in RTL where the tab strip renders right to left.
   const nextKey = isRtlDocument() ? 'ArrowLeft' : 'ArrowRight'

@@ -1,5 +1,6 @@
 import js from '@eslint/js'
 import vue from 'eslint-plugin-vue'
+import globals from 'globals'
 
 export default [
   {
@@ -19,25 +20,9 @@ export default [
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: 'module',
+      // eslint-plugin-vue 10 no longer injects browser globals into its configs.
       globals: {
-        window: 'readonly',
-        document: 'readonly',
-        navigator: 'readonly',
-        localStorage: 'readonly',
-        fetch: 'readonly',
-        Audio: 'readonly',
-        MediaMetadata: 'readonly',
-        URLSearchParams: 'readonly',
-        AbortController: 'readonly',
-        ResizeObserver: 'readonly',
-        requestAnimationFrame: 'readonly',
-        cancelAnimationFrame: 'readonly',
-        setTimeout: 'readonly',
-        clearTimeout: 'readonly',
-        setInterval: 'readonly',
-        clearInterval: 'readonly',
-        CustomEvent: 'readonly',
-        console: 'readonly',
+        ...globals.browser,
         __APP_VERSION__: 'readonly'
       }
     },
@@ -68,13 +53,7 @@ export default [
   {
     files: ['e2e/**/*.js', 'scripts/**/*.{js,mjs,cjs}', '**/*.test.js', '**/*.spec.js'],
     languageOptions: {
-      globals: {
-        process: 'readonly',
-        document: 'readonly',
-        window: 'readonly',
-        navigator: 'readonly',
-        localStorage: 'readonly'
-      }
+      globals: { ...globals.node, ...globals.browser }
     }
   },
   {
@@ -86,11 +65,7 @@ export default [
       'eslint.config.js'
     ],
     languageOptions: {
-      globals: {
-        process: 'readonly',
-        console: 'readonly',
-        setInterval: 'readonly'
-      }
+      globals: globals.node
     }
   }
 ]
