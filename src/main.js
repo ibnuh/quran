@@ -18,7 +18,7 @@ import { shouldAnnounceServiceWorkerUpdate } from './utils/swAudio.js'
 // OS/PWA status bar never snapshots the default green. The store re-applies on load.
 
 // Apply the saved or detected UI language (and RTL direction) before mount.
-let initialLocale = 'en'
+let initialLocale
 try {
   const saved = JSON.parse(localStorage.getItem('quran-player-prefs') || '{}')
   initialLocale = setUiLocale(saved.uiLanguage || detectUiLocale())
