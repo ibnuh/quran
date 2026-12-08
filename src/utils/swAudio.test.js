@@ -37,6 +37,7 @@ describe('swAudio', () => {
       ['quran-audio-files', true],
       ['quran-verse-audio-files', true],
       ['quran-audio-api', true],
+      ['quran-audio-downloads', true],
       ['workbox-precache-v2', true],
       ['google-fonts-css', true],
       ['something-quran-audio-extra', true]
@@ -55,6 +56,8 @@ describe('swAudio', () => {
     expect(deleted.sort()).toEqual(result.sort())
     // API / unrelated caches must stay (substring matching used to wipe quran-audio-api).
     expect(store.has('quran-audio-api')).toBe(true)
+    // Explicit offline downloads survive an app update.
+    expect(store.has('quran-audio-downloads')).toBe(true)
     expect(store.has('workbox-precache-v2')).toBe(true)
     expect(store.has('google-fonts-css')).toBe(true)
     expect(store.has('something-quran-audio-extra')).toBe(true)

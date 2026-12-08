@@ -8,10 +8,22 @@ import {
   fetchSurahQcf,
   fetchTranslations,
   getCachedSurah,
-  cacheSurah
+  cacheSurah,
+  forgetCachedSurah,
+  ApiError
 } from '../services/api.js'
 import { parseTajweed } from '../utils/arabicText.js'
 import { buildEveryAyahUrls } from '../utils/everyAyah.js'
+import {
+  saveDownloadedAudio,
+  saveDownloadManifest,
+  readDownloadManifest,
+  deleteDownload,
+  deleteDownloadedAudio,
+  isDownloadComplete,
+  manifestAudioUrls,
+  requestPersistentStorage
+} from '../utils/offlineDownloads.js'
 import { resolveTranslationSource } from '../utils/translationText.js'
 import { ensureQcfPageFont } from '../utils/qcfFonts.js'
 import { setUiLocale, t, UI_LOCALES } from '../i18n/index.js'
@@ -342,21 +354,6 @@ function sanitizeAudioUrls(urls) {
   return filterAllowedAudioUrls(urls)
 }
 
-async function putResponseInAudioCaches(url, response) {
-  if (typeof caches === 'undefined') {
-    return
-  }
-  const body = response.clone()
-  for (const cacheName of AUDIO_RUNTIME_CACHE_NAMES) {
-    try {
-      const cache = await caches.open(cacheName)
-      await cache.put(url, body.clone())
-    } catch {
-      // Cache put is best-effort (private mode, quota, opaque mismatch).
-    }
-  }
-}
-
 // Evict the given MP3 URLs from every runtime audio cache so removing a
 // download actually frees storage instead of only forgetting the prefs entry.
 async function deleteUrlsFromAudioCaches(urls) {
@@ -375,6 +372,94 @@ async function deleteUrlsFromAudioCaches(urls) {
       // Cache delete is best-effort (private mode, missing Cache API).
     }
   }
+}
+
+// Resolve playable audio for a surah: full-surah audio first, then per-verse.
+// Audio failure is soft (reading still works), so it resolves to { result, error }
+// and only rejects on abort.
+async function fetchAudioResult(reciter, surahNum, signal) {
+  let error = null
+  if (reciter?.cdnId) {
+    try {
+      const data = await fetchSurahAudio(reciter.cdnId, surahNum, signal)
+      return {
+        result: {
+          mode: 'full',
+          audioUrl: data.audioUrl,
+          audioDurationMs: data.duration,
+          verseTimings: data.verseTimings,
+          audioUrls: []
+        },
+        error: null
+      }
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        throw e
+      }
+      // CDN failed; try per-verse below.
+      error = e
+    }
+  }
+  if (reciter?.cloudId) {
+    try {
+      const data = await fetchVerseAudio(reciter.cloudId, surahNum, signal)
+      return {
+        result: {
+          mode: 'verse',
+          audioUrl: null,
+          audioDurationMs: 0,
+          verseTimings: [],
+          audioUrls: data.audioUrls
+        },
+        error: null
+      }
+    } catch (e) {
+      if (e.name === 'AbortError') {
+        throw e
+      }
+      error = e
+    }
+  }
+  if (!reciter) {
+    error = new Error('Unknown reciter selected.')
+  } else if (!reciter.cdnId && !reciter.cloudId) {
+    error = new Error('No audio source available for this reciter.')
+  }
+  return { result: null, error }
+}
+
+// Network failures and server errors may clear up; a 404, a malformed
+// response, or a reciter without a source will not.
+function isTransientAudioError(err) {
+  if (err instanceof ApiError) {
+    return err.kind === 'network' || err.kind === 'http'
+  }
+  return err?.name === 'TypeError'
+}
+
+// Apply a fetchAudioResult result to the store; anything not playable and
+// allowlisted marks audio unavailable.
+function applyAudioResult(store, audioResult) {
+  const safeUrl = sanitizeAudioUrl(audioResult?.audioUrl)
+  const safeUrls = sanitizeAudioUrls(audioResult?.audioUrls)
+  const playable =
+    audioResult &&
+    (audioResult.mode === 'full' ? !!safeUrl : audioResult.mode === 'verse' && !!safeUrls.length)
+  if (!playable) {
+    store.playbackMode = null
+    store.audioUrl = null
+    store.audioDurationMs = 0
+    store.verseTimings = []
+    store.audioUrls = []
+    store.audioUnavailable = true
+    return
+  }
+  store.playbackMode = audioResult.mode
+  store.audioUrl = safeUrl
+  store.audioDurationMs = Number(audioResult.audioDurationMs) || 0
+  store.verseTimings = audioResult.verseTimings || []
+  store.audioUrls = safeUrls
+  store.audioUnavailable = false
 }
 
 let loadAbortController = null
@@ -475,6 +560,9 @@ export const usePlayerStore = defineStore('player', {
     readMode: false,
     // Soft audio failure: text loaded but playback is unavailable for this surah/reciter.
     audioUnavailable: false,
+    // Why the last audio load failed: 'network' (worth retrying), 'unavailable'
+    // (no source for this surah/reciter), or null.
+    audioErrorKind: null,
     // Tajweed coloring (quran.com annotated text); loaded on demand per surah.
     tajweed: false,
     tajweedVerses: [],
@@ -492,6 +580,8 @@ export const usePlayerStore = defineStore('player', {
     volume: 1,
     animations: true,
     isLoading: false,
+    // True while loadSurah has shown the text but is still resolving audio.
+    audioLoading: false,
     error: null,
     errorKind: null, // 'text' | 'audio' | null
     bookmarks: [],
@@ -614,9 +704,11 @@ export const usePlayerStore = defineStore('player', {
       const signal = loadAbortController.signal
 
       this.isLoading = true
+      this.audioLoading = false
       this.error = null
       this.errorKind = null
       this.audioUnavailable = false
+      this.audioErrorKind = null
       this.usingFallbackAudio = false
       this.audioDurationMs = 0
       // Tajweed text, QCF glyphs, and extra translations are surah-specific; reload.
@@ -670,66 +762,46 @@ export const usePlayerStore = defineStore('player', {
       }
 
       try {
+        // An explicit download carries its own audio, timings, and (for the
+        // translation it was saved with) text, so it opens without the network.
+        const offline = this.isCurrentDownloaded
+          ? await readDownloadManifest(this.currentReciter, this.currentSurahNum)
+          : null
+        if (signal.aborted) {
+          return
+        }
+        const offlineText =
+          offline?.translation === this.currentTranslation && offline.verses?.length
+            ? { verses: offline.verses, translationVerses: offline.translationVerses }
+            : null
+
         const source = resolveTranslationSource(this.currentTranslation)
-        // Start the text fetch in parallel; settle to a result/error object so a
-        // text rejection never becomes unhandled if audio fails first.
+        // Text and audio load in parallel. Both settle to result objects so a
+        // rejection never goes unhandled when the other side returns first.
         const textSettled = (
-          source.kind === 'qurancom'
-            ? fetchSurahTextQuranCom(this.currentSurahNum, source.editionId, signal)
-            : fetchSurahText(this.currentSurahNum, source.editionId, signal)
+          offlineText
+            ? Promise.resolve(offlineText)
+            : source.kind === 'qurancom'
+              ? fetchSurahTextQuranCom(this.currentSurahNum, source.editionId, signal)
+              : fetchSurahText(this.currentSurahNum, source.editionId, signal)
         ).then(
           data => ({ data }),
           error => ({ error })
         )
-
-        // Try full surah audio first, then fall back to per-verse. Audio failure is
-        // soft: reading still works without playable audio.
-        let audioResult = null
-        let audioError = null
-
-        if (reciter?.cdnId) {
-          try {
-            const data = await fetchSurahAudio(reciter.cdnId, this.currentSurahNum, signal)
-            audioResult = {
-              mode: 'full',
-              audioUrl: data.audioUrl,
-              audioDurationMs: data.duration,
-              verseTimings: data.verseTimings,
-              audioUrls: []
-            }
-          } catch (e) {
-            if (e.name === 'AbortError') {
-              throw e
-            }
-            audioError = e
-            // CDN failed, will try per-verse fallback below.
-          }
-        }
-
-        if (!audioResult && reciter?.cloudId) {
-          try {
-            const data = await fetchVerseAudio(reciter.cloudId, this.currentSurahNum, signal)
-            audioResult = {
-              mode: 'verse',
-              audioUrl: null,
-              audioDurationMs: 0,
-              verseTimings: [],
-              audioUrls: data.audioUrls
-            }
-            audioError = null
-          } catch (e) {
-            if (e.name === 'AbortError') {
-              throw e
-            }
-            audioError = e
-          }
-        }
-
-        if (!audioResult && !reciter) {
-          audioError = new Error('Unknown reciter selected.')
-        } else if (!audioResult && reciter && !reciter.cdnId && !reciter.cloudId) {
-          audioError = new Error('No audio source available for this reciter.')
-        }
+        const audioSettled = (
+          manifestAudioUrls(offline).length
+            ? Promise.resolve({
+                result: {
+                  mode: offline.playbackMode,
+                  audioUrl: offline.audioUrl,
+                  audioDurationMs: offline.audioDurationMs,
+                  verseTimings: offline.verseTimings || [],
+                  audioUrls: offline.audioUrls || []
+                },
+                error: null
+              })
+            : fetchAudioResult(reciter, this.currentSurahNum, signal)
+        ).catch(error => ({ result: null, error }))
 
         const { data: textData, error: textError } = await textSettled
 
@@ -744,67 +816,22 @@ export const usePlayerStore = defineStore('player', {
           return
         }
 
+        // Show the verses now; audio (which can take much longer when a CDN
+        // hangs) fills in when it resolves. Clear the previous surah's audio
+        // so it is never playable against the new text meanwhile.
         this.verses = textData.verses
         this.translationVerses = textData.translationVerses
-
-        if (audioResult) {
-          const safeUrl = sanitizeAudioUrl(audioResult.audioUrl)
-          const safeUrls = sanitizeAudioUrls(audioResult.audioUrls)
-          if (audioResult.mode === 'full' && !safeUrl) {
-            this.playbackMode = null
-            this.audioUrl = null
-            this.audioDurationMs = 0
-            this.verseTimings = []
-            this.audioUrls = []
-            this.audioUnavailable = true
-          } else if (audioResult.mode === 'verse' && !safeUrls.length) {
-            this.playbackMode = null
-            this.audioUrl = null
-            this.audioDurationMs = 0
-            this.verseTimings = []
-            this.audioUrls = []
-            this.audioUnavailable = true
-          } else {
-            this.playbackMode = audioResult.mode
-            this.audioUrl = safeUrl
-            this.audioDurationMs = Number(audioResult.audioDurationMs) || 0
-            this.verseTimings = audioResult.verseTimings
-            this.audioUrls = safeUrls
-            this.audioUnavailable = false
-          }
-        } else {
-          this.playbackMode = null
-          this.audioUrl = null
-          this.audioDurationMs = 0
-          this.verseTimings = []
-          this.audioUrls = []
-          this.audioUnavailable = true
-          // Keep a soft message available for play attempts; do not block the UI.
-          void audioError
-        }
-
-        // Both APIs failed (or the reciter has neither): use everyayah directly.
-        if (this.audioUnavailable) {
-          this.useEveryAyahAudio()
-        }
-
-        this.errorKind = null
-
+        this.playbackMode = null
+        this.audioUrl = null
+        this.audioDurationMs = 0
+        this.verseTimings = []
+        this.audioUrls = []
+        this.audioLoading = true
         if (this.currentVerseIndex >= this.verses.length) {
           this.currentVerseIndex = 0
         }
         this.computeWordCounts()
-
-        // Cache the result (including text-only loads so re-entry stays instant).
-        cacheSurah(this.currentSurahNum, this.currentTranslation, this.currentReciter, {
-          verses: textData.verses,
-          translationVerses: textData.translationVerses,
-          playbackMode: this.playbackMode,
-          audioUrl: this.audioUrl,
-          audioDurationMs: this.audioDurationMs,
-          verseTimings: this.verseTimings,
-          audioUrls: this.audioUrls
-        })
+        this.isLoading = false
 
         if (this.tajweed) {
           void this.loadTajweed()
@@ -815,6 +842,8 @@ export const usePlayerStore = defineStore('player', {
         if (this.extraTranslations.length) {
           void this.loadExtraTranslations()
         }
+
+        void this.finishAudioLoad(audioSettled, textData, signal)
       } catch (err) {
         if (err.name === 'AbortError') {
           return
@@ -826,6 +855,48 @@ export const usePlayerStore = defineStore('player', {
           this.isLoading = false
         }
       }
+    },
+
+    // Second half of loadSurah: apply the audio once it resolves.
+    async finishAudioLoad(audioSettled, textData, signal) {
+      const { result: audioResult, error: audioError } = await audioSettled
+      if (signal.aborted) {
+        return
+      }
+      this.audioLoading = false
+      applyAudioResult(this, audioResult)
+      const transientFailure = !audioResult && isTransientAudioError(audioError)
+      if (this.audioUnavailable) {
+        this.audioErrorKind = transientFailure ? 'network' : 'unavailable'
+      }
+
+      // Both APIs failed (or the reciter has neither): use everyayah directly.
+      if (this.audioUnavailable) {
+        this.useEveryAyahAudio()
+      }
+
+      // A network failure must not stick for the session: leave it uncached so
+      // the next load (Retry, coming back online, re-entry) asks again.
+      if (transientFailure) {
+        return
+      }
+      // Cache the result (including text-only loads so re-entry stays instant).
+      cacheSurah(this.currentSurahNum, this.currentTranslation, this.currentReciter, {
+        verses: textData.verses,
+        translationVerses: textData.translationVerses,
+        playbackMode: this.playbackMode,
+        audioUrl: this.audioUrl,
+        audioDurationMs: this.audioDurationMs,
+        verseTimings: this.verseTimings,
+        audioUrls: this.audioUrls
+      })
+    },
+
+    // Reload the current surah, bypassing the in-memory cache, e.g. to retry
+    // audio that failed to load. Keeps the reading position.
+    reloadSurah() {
+      forgetCachedSurah(this.currentSurahNum, this.currentTranslation, this.currentReciter)
+      return this.loadSurah()
     },
 
     // Preload next surah data into cache (no UI state change)
@@ -895,21 +966,24 @@ export const usePlayerStore = defineStore('player', {
       }
     },
 
-    // Pre-fetch the current surah's audio so it is available offline. Text and timing
-    // responses are already cached by the service worker after loadSurah; fetching the
-    // audio files populates the CacheFirst audio cache. Uses CORS so failures are real.
+    // Save the current surah for offline use: each audio file once in the
+    // download cache (no expiry; the service worker serves it first), plus a
+    // manifest with the text and timing data. Uses CORS so failures are real.
     async downloadCurrentSurah() {
       const num = this.currentSurahNum
       // Capture the reciter now: the loaded audio URLs belong to it, and the
       // user could switch reciters while the downloads are in flight.
       const reciter = this.currentReciter
-      if (this.downloadingSurah !== null) {
+      if (this.downloadingSurah !== null || this.audioLoading) {
         return
       }
       this.downloadingSurah = num
       this.downloadError = false
       downloadAbortController = new AbortController()
       const signal = downloadAbortController.signal
+      // Files written so far; a partial download has no manifest, so nothing
+      // could find them later in the no-expiry cache.
+      const saved = []
       try {
         const rawUrls =
           this.playbackMode === 'full' ? (this.audioUrl ? [this.audioUrl] : []) : this.audioUrls
@@ -917,18 +991,38 @@ export const usePlayerStore = defineStore('player', {
         if (!urls.length) {
           throw new Error('No downloadable audio URLs')
         }
+        void requestPersistentStorage()
+        // Snapshot now: the user may navigate away while files download.
+        const manifest = JSON.parse(
+          JSON.stringify({
+            translation: this.currentTranslation,
+            verses: this.verses,
+            translationVerses: this.translationVerses,
+            playbackMode: this.playbackMode,
+            audioUrl: this.playbackMode === 'full' ? urls[0] : null,
+            audioDurationMs: this.audioDurationMs,
+            verseTimings: this.verseTimings,
+            audioUrls: this.playbackMode === 'full' ? [] : urls
+          })
+        )
         this.downloadProgress = { current: 0, total: urls.length }
         for (const url of urls) {
-          const res = await fetch(url, { signal })
+          // no-store tells the service worker to keep this out of the runtime cache.
+          const res = await fetch(url, { signal, cache: 'no-store' })
           if (!res.ok) {
             throw new Error(`Download failed (HTTP ${res.status})`)
           }
-          // Best-effort: seed the same runtime caches the service worker uses.
-          await putResponseInAudioCaches(url, res.clone())
-          // Fully consume the body so the download is complete even without Cache API.
-          await res.arrayBuffer()
+          if (await saveDownloadedAudio(url, res)) {
+            saved.push(url)
+          } else {
+            // No Cache API: still consume the body so the fetch completes.
+            await res.arrayBuffer()
+          }
           this.downloadProgress = { current: this.downloadProgress.current + 1, total: urls.length }
         }
+        await saveDownloadManifest(reciter, num, manifest)
+        // Streaming may have cached these too; the download cache now owns them.
+        await deleteUrlsFromAudioCaches(urls)
         if (!this.downloadedSurahs.some(d => d.reciter === reciter && d.surah === num)) {
           this.downloadedSurahs.push({ reciter, surah: num })
         }
@@ -938,6 +1032,7 @@ export const usePlayerStore = defineStore('player', {
         if (err?.name !== 'AbortError') {
           this.downloadError = true
         }
+        await deleteDownloadedAudio(saved)
       } finally {
         this.downloadingSurah = null
         this.downloadProgress = null
@@ -945,8 +1040,29 @@ export const usePlayerStore = defineStore('player', {
       }
     },
 
-    // Cancel an in-flight offline download. Already fetched files stay cached,
-    // but the surah is not marked downloaded so the user can retry later.
+    // Drop downloads whose files are no longer cached (cleared site data, or
+    // downloads made before the download cache existed, whose files lived in
+    // the runtime caches that an app update purges). Unverifiable entries stay.
+    async reconcileDownloads() {
+      const entries = [...this.downloadedSurahs]
+      const missing = []
+      for (const entry of entries) {
+        if (this.downloadingSurah === entry.surah) {
+          continue
+        }
+        if ((await isDownloadComplete(entry.reciter, entry.surah)) === false) {
+          missing.push(entry)
+        }
+      }
+      if (!missing.length) {
+        return
+      }
+      this.downloadedSurahs = this.downloadedSurahs.filter(d => !missing.includes(d))
+      this.savePreferences()
+    },
+
+    // Cancel an in-flight offline download. Files fetched so far are deleted
+    // and the surah is not marked downloaded, so the user can retry later.
     cancelDownload() {
       if (downloadAbortController) {
         downloadAbortController.abort()
@@ -959,11 +1075,13 @@ export const usePlayerStore = defineStore('player', {
         d => !(d.reciter === reciter && d.surah === num)
       )
       this.savePreferences()
-      // Collect the MP3 URLs this download put in the runtime audio caches:
-      // from live state when the removed surah is the loaded one, plus the
-      // in-memory surah cache. URLs are reciter-specific, so entries for the
-      // same surah under other reciters are untouched.
-      const urls = new Set()
+      // Collect the MP3 URLs this download owns: from its manifest, plus live
+      // state when the removed surah is the loaded one and the in-memory surah
+      // cache (downloads made before the download cache existed). URLs are
+      // reciter-specific, so entries for other reciters are untouched.
+      const manifest = await readDownloadManifest(reciter, num)
+      await deleteDownload(reciter, num)
+      const urls = new Set(manifestAudioUrls(manifest))
       if (this.currentSurahNum === num) {
         if (this.audioUrl) {
           urls.add(this.audioUrl)

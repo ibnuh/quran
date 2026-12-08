@@ -281,6 +281,15 @@ function updateHeaderHeight() {
 // -- Online/offline detection --
 function onOnline() {
   isOnline.value = true
+  // Audio that failed while offline is worth another try now.
+  if (
+    store.audioUnavailable &&
+    store.audioErrorKind !== 'unavailable' &&
+    !store.isLoading &&
+    !store.audioLoading
+  ) {
+    void store.reloadSurah()
+  }
 }
 function onOffline() {
   isOnline.value = false
@@ -304,7 +313,8 @@ useSeo(store)
 
 onMounted(async () => {
   // If we just accepted a PWA update, drop stale audio runtime caches again in
-  // case the previous SW still served them during activation.
+  // case the previous SW still served them during activation. Explicit
+  // downloads live in their own cache and survive this.
   try {
     const { consumeSwJustUpdated, clearAudioRuntimeCaches } = await import('../utils/swAudio.js')
     if (consumeSwJustUpdated()) {
@@ -315,6 +325,8 @@ onMounted(async () => {
   }
 
   store.loadPreferences()
+  // Keep the downloads list honest about what is actually cached.
+  void store.reconcileDownloads()
 
   // A deep link (/2/255 or ?surah=36) takes precedence over restored prefs.
   const { surah, ayah } = deepLink.initial()
@@ -464,7 +476,7 @@ watch(
     >
       <PlayerControls
         :is-playing="audio.isPlaying.value"
-        :is-loading="audio.isLoading.value"
+        :is-loading="audio.isLoading.value || store.audioLoading"
         :is-seeking="audio.isSeeking.value"
         :play-failed="audio.playFailed.value"
         :progress="audio.progress.value"

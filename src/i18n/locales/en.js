@@ -77,6 +77,8 @@ export default {
     sleepEndVerseShort: 'Verse',
     sleepEndSurahShort: 'Surah',
     audioUnavailable: 'Audio is not available for this surah',
+    retryAudio: 'Retry',
+    retryAudioAria: 'Retry loading audio',
     playFailed: 'Playback failed. Check your connection and try again.',
     retryPlay: 'Retry',
     dismissPlayFailed: 'Dismiss',

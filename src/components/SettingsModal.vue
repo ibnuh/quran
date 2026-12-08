@@ -999,7 +999,9 @@ function onLanguageChange(code) {
                       ? 'bg-primary/10 text-primary'
                       : 'bg-surface text-body hover:bg-border'
                   "
-                  :disabled="store.downloadingSurah !== null || !store.totalVerses"
+                  :disabled="
+                    store.downloadingSurah !== null || !store.totalVerses || store.audioLoading
+                  "
                   @click="toggleDownload"
                 >
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">

@@ -186,6 +186,10 @@ export function getCachedSurah(surahNum, translationId, reciterId) {
   return surahCache.get(getCacheKey(surahNum, translationId, reciterId)) || null
 }
 
+export function forgetCachedSurah(surahNum, translationId, reciterId) {
+  surahCache.delete(getCacheKey(surahNum, translationId, reciterId))
+}
+
 export function cacheSurah(surahNum, translationId, reciterId, data) {
   const key = getCacheKey(surahNum, translationId, reciterId)
   if (surahCache.has(key)) {
