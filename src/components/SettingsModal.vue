@@ -186,7 +186,8 @@ function exportBackup() {
   document.body.appendChild(link)
   link.click()
   link.remove()
-  setTimeout(() => window.URL.revokeObjectURL(url), 0)
+  // Revoking right away can cancel the download in Safari and Firefox.
+  setTimeout(() => window.URL.revokeObjectURL(url), 10000)
   backupStatus.value = t('settings.backupExported')
 }
 

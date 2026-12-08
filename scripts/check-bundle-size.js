@@ -59,6 +59,12 @@ function main() {
     }
   }
 
+  // A renamed entry chunk would otherwise make the entry budget pass at 0 kB.
+  if (!totals.entryJs) {
+    console.error('check-bundle-size: no index-<hash>.js entry chunk found in dist/assets.')
+    process.exit(1)
+  }
+
   console.log('Bundle sizes (gzip):')
   for (const row of rows) {
     console.log(`  ${row.name.padEnd(48)} ${fmt(row.gzip).padStart(10)}`)

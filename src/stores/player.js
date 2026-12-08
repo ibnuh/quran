@@ -1420,6 +1420,11 @@ export const usePlayerStore = defineStore('player', {
           delete imported[key]
         }
       }
+      // normalizePrefs keeps unknown translation ids for older saves; a file
+      // from elsewhere may only select a translation this app lists.
+      if (imported.translation !== undefined && !TRANSLATION_IDS.has(imported.translation)) {
+        delete imported.translation
+      }
       const base =
         mode === 'replace'
           ? {

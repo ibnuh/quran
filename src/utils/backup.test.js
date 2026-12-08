@@ -284,6 +284,7 @@ describe('store export and import', () => {
             uiLanguage: 'xx',
             highlightStyle: 'neon',
             tafsirSource: 999999,
+            translation: 'zz.fake',
             extraTranslations: ['en.sahih', 'zz.fake']
           }
         })
@@ -296,6 +297,7 @@ describe('store export and import', () => {
     expect(saved.uiLanguage).toBe('en')
     expect(saved.highlightStyle).toBe('flow')
     expect(saved.tafsirSource).toBe(169)
+    expect(saved.translation).toBe(store.currentTranslation)
     expect(saved.extraTranslations).toEqual(['en.sahih'])
   })
 
