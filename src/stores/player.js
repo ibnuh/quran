@@ -30,7 +30,7 @@ import {
 } from '../utils/offlineDownloads.js'
 import { resolveTranslationSource } from '../utils/translationText.js'
 import { ensureQcfPageFont } from '../utils/qcfFonts.js'
-import { setUiLocale, t, UI_LOCALES } from '../i18n/index.js'
+import { setUiLocale, t } from '../i18n/index.js'
 import {
   BackupError,
   MAX_NOTE_LENGTH,
@@ -39,11 +39,20 @@ import {
   sanitizeBookmarks
 } from '../utils/backup.js'
 import {
+  DEFAULT_RECITER_ID,
+  DEVICE_PREF_KEYS,
+  TRANSLATION_IDS,
+  applyPrefs,
+  isRepeatCount,
+  isValidReciterId,
+  normalizePrefs,
+  persistedPrefs,
+  prefDefaults
+} from './player/settingsSchema.js'
+import {
   STORAGE_KEY,
   PREFS_VERSION,
   TOTAL_SURAHS,
-  SPEEDS,
-  MAX_REPEAT_COUNT,
   REPEAT_GAP_OPTIONS,
   AUDIO_RUNTIME_CACHE_NAMES,
   getResponsiveDefaults,
@@ -53,41 +62,14 @@ import {
 import SURAHS from '../data/surahs.js'
 import RECITERS from '../data/reciters.js'
 import ARABIC_FONTS, { getFontMetrics } from '../data/fonts.js'
-import TRANSLATIONS, { getTranslationLanguage } from '../data/translations.js'
-import THEMES, { applyThemeToDocument } from '../data/themes.js'
+import { getTranslationLanguage } from '../data/translations.js'
+import { applyThemeToDocument } from '../data/themes.js'
 import JUZS, { getJuzForVerse } from '../data/juzs.js'
-import TAFSIRS from '../data/tafsirs.js'
 
 let autoThemeListenerBound = false
 let savePrefsTimer = null
 let prefsFlushStore = null
 let prefsFlushListenersBound = false
-
-const HIGHLIGHT_STYLES = new Set(['glow', 'background', 'underline', 'minimal', 'sweep', 'flow'])
-const MIN_PLAYBACK_SPEED = Math.min(...SPEEDS)
-const MAX_PLAYBACK_SPEED = Math.max(...SPEEDS)
-const REPEAT_MODES = new Set(['none', 'verse', 'surah'])
-
-function isRepeatCount(n) {
-  return Number.isInteger(n) && n >= 0 && n <= MAX_REPEAT_COUNT
-}
-
-// A saved A-B range is only meaningful for the surah it was set in.
-function isValidAbRepeat(ab, surahNum) {
-  const surah = SURAHS.find(s => s.number === surahNum)
-  return (
-    !!surah &&
-    !!ab &&
-    ab.surah === surahNum &&
-    Number.isInteger(ab.start) &&
-    Number.isInteger(ab.end) &&
-    ab.start >= 0 &&
-    ab.start <= ab.end &&
-    ab.end < surah.numberOfAyahs
-  )
-}
-const TRANSLATION_IDS = new Set(TRANSLATIONS.map(t => t.identifier))
-const TAFSIR_IDS = new Set(TAFSIRS.map(t => t.id))
 
 function flushPendingPreferences() {
   // Only flush when a debounced write is actually pending. Always writing on
@@ -117,18 +99,6 @@ function ensurePrefsFlushListeners(store) {
   })
 }
 
-function detectTranslationFromLocale() {
-  const locales = navigator.languages || [navigator.language || 'en']
-  for (const locale of locales) {
-    const lang = locale.split('-')[0].toLowerCase()
-    const match = TRANSLATIONS.find(t => t.language === lang)
-    if (match) {
-      return match.identifier
-    }
-  }
-  return 'en.itani'
-}
-
 // Map a thrown ApiError to a user-facing, actionable message.
 function errorMessageFor(err, { isAudio = false } = {}) {
   const kind = err?.kind
@@ -142,12 +112,6 @@ function errorMessageFor(err, { isAudio = false } = {}) {
     return isAudio ? t('errors.invalidAudio') : t('errors.invalidText')
   }
   return t('errors.generic')
-}
-
-const DEFAULT_RECITER_ID = 'alafasy'
-
-function isValidReciterId(id) {
-  return typeof id === 'string' && RECITERS.some(r => r.id === id)
 }
 
 // Versioned migrators run in order from the stored version up to PREFS_VERSION.
@@ -189,164 +153,6 @@ function migratePrefs(raw) {
   }
   prefs.version = PREFS_VERSION
   return prefs
-}
-
-// Validate persisted preferences, dropping values that no longer reference valid
-// reciters/themes/fonts/surahs so the store can fall back to defaults.
-function normalizePrefs(prefs) {
-  const out = { ...prefs }
-  // Legacy safety: numeric reciter may still appear on unversioned payloads.
-  if (typeof out.reciter === 'number') {
-    const found = RECITERS.find(r => r.cdnId === out.reciter)
-    out.reciter = found ? found.id : undefined
-  }
-  if (out.reciter && !RECITERS.some(r => r.id === out.reciter)) {
-    out.reciter = undefined
-  }
-  if (out.theme && out.theme !== 'auto' && !THEMES.some(t => t.id === out.theme)) {
-    out.theme = undefined
-  }
-  if (out.arabicFont && !ARABIC_FONTS.some(f => f.id === out.arabicFont)) {
-    out.arabicFont = undefined
-  }
-  if (out.surah !== undefined && (out.surah < 1 || out.surah > TOTAL_SURAHS)) {
-    out.surah = undefined
-  }
-  // loadSurah clamps indexes past the end of the surah, but a negative or
-  // non-integer index would survive that check and leave currentVerse null.
-  if (out.verse !== undefined && (!Number.isInteger(out.verse) || out.verse < 0)) {
-    out.verse = undefined
-  }
-  // Clamp into the supported range: out-of-range rates throw NotSupportedError
-  // when applied to the media element on boot.
-  if (typeof out.playbackSpeed === 'number' && Number.isFinite(out.playbackSpeed)) {
-    out.playbackSpeed = Math.max(
-      MIN_PLAYBACK_SPEED,
-      Math.min(MAX_PLAYBACK_SPEED, out.playbackSpeed)
-    )
-  } else {
-    out.playbackSpeed = undefined
-  }
-  if (typeof out.volume === 'number') {
-    if (!Number.isFinite(out.volume)) {
-      out.volume = undefined
-    } else {
-      out.volume = Math.max(0, Math.min(1, out.volume))
-    }
-  } else if (out.volume !== undefined) {
-    out.volume = undefined
-  }
-  if (out.repeatMode && !REPEAT_MODES.has(out.repeatMode)) {
-    out.repeatMode = undefined
-  }
-  if (out.verseRepeatCount !== undefined && !isRepeatCount(out.verseRepeatCount)) {
-    out.verseRepeatCount = undefined
-  }
-  if (out.rangeRepeatCount !== undefined && !isRepeatCount(out.rangeRepeatCount)) {
-    out.rangeRepeatCount = undefined
-  }
-  if (out.repeatGap !== undefined && !REPEAT_GAP_OPTIONS.includes(out.repeatGap)) {
-    out.repeatGap = undefined
-  }
-  if (out.abRepeat !== undefined && !isValidAbRepeat(out.abRepeat, out.surah)) {
-    out.abRepeat = undefined
-  }
-  if (out.highlightStyle && !HIGHLIGHT_STYLES.has(out.highlightStyle)) {
-    out.highlightStyle = undefined
-  }
-  if (Array.isArray(out.extraTranslations)) {
-    out.extraTranslations = out.extraTranslations.filter(
-      id => typeof id === 'string' && TRANSLATION_IDS.has(id)
-    )
-  } else if (out.extraTranslations !== undefined) {
-    out.extraTranslations = []
-  }
-  if (out.uiLanguage !== undefined && !UI_LOCALES.some(l => l.code === out.uiLanguage)) {
-    out.uiLanguage = undefined
-  }
-  if (Array.isArray(out.bookmarks)) {
-    // Rebuilds each entry from known fields, drops invalid ones and duplicates.
-    out.bookmarks = sanitizeBookmarks(out.bookmarks)
-  } else if (out.bookmarks !== undefined) {
-    out.bookmarks = []
-  }
-  if (typeof out.tafsirSource === 'number') {
-    if (!TAFSIR_IDS.has(out.tafsirSource)) {
-      out.tafsirSource = undefined
-    }
-  } else if (out.tafsirSource !== undefined) {
-    out.tafsirSource = undefined
-  }
-  if (out.translation && !TRANSLATION_IDS.has(out.translation)) {
-    // Quran.com ids may be persisted as bare numbers; normalize them to qdc.N
-    // strings so consumers can rely on string methods (startsWith, split).
-    if (typeof out.translation === 'number') {
-      out.translation =
-        Number.isInteger(out.translation) && out.translation > 0
-          ? `qdc.${out.translation}`
-          : undefined
-    } else if (typeof out.translation !== 'string') {
-      out.translation = undefined
-    }
-  }
-  if (Array.isArray(out.downloadedSurahs)) {
-    out.downloadedSurahs = out.downloadedSurahs.filter(
-      d =>
-        d &&
-        typeof d === 'object' &&
-        isValidReciterId(d.reciter) &&
-        typeof d.surah === 'number' &&
-        d.surah >= 1 &&
-        d.surah <= TOTAL_SURAHS
-    )
-  }
-  if (Array.isArray(out.recentSurahs)) {
-    out.recentSurahs = out.recentSurahs.filter(
-      n => typeof n === 'number' && n >= 1 && n <= TOTAL_SURAHS
-    )
-  }
-  return out
-}
-
-// The preferences object persisted to localStorage (and the source of a backup).
-function persistedPrefs(store) {
-  return {
-    version: PREFS_VERSION,
-    surah: store.currentSurahNum,
-    verse: store.currentVerseIndex,
-    reciter: store.currentReciter,
-    translation: store.currentTranslation,
-    extraTranslations: store.extraTranslations,
-    arabicFont: store.arabicFont,
-    arabicFontSize: store.arabicFontSize,
-    translationFontSize: store.translationFontSize,
-    contentWidth: store.contentWidth,
-    theme: store.theme,
-    uiLanguage: store.uiLanguage,
-    autoHideControls: store.autoHideControls,
-    wordHighlight: store.wordHighlight,
-    highlightStyle: store.highlightStyle,
-    verseActions: store.verseActions,
-    tafsirSource: store.tafsirSource,
-    showFootnotes: store.showFootnotes,
-    verseEndOrnament: store.verseEndOrnament,
-    justifyText: store.justifyText,
-    readingMode: store.readingMode,
-    readMode: store.readMode,
-    tajweed: store.tajweed,
-    mushafMode: store.mushafMode,
-    repeatMode: store.repeatMode,
-    verseRepeatCount: store.verseRepeatCount,
-    rangeRepeatCount: store.rangeRepeatCount,
-    repeatGap: store.repeatGap,
-    abRepeat: store.abRepeat ? { surah: store.currentSurahNum, ...store.abRepeat } : null,
-    playbackSpeed: store.playbackSpeed,
-    volume: store.volume,
-    animations: store.animations,
-    bookmarks: store.bookmarks,
-    recentSurahs: store.recentSurahs,
-    downloadedSurahs: store.downloadedSurahs
-  }
 }
 
 function sanitizeAudioUrl(url) {
@@ -408,7 +214,6 @@ let loadAbortController = null
 let audioLoadGen = 0
 let downloadAbortController = null
 
-const _responsiveDefaults = getResponsiveDefaults()
 const loadedArabicFontFamilies = new Set()
 const pendingArabicFontLoads = new Map()
 let latestArabicFontRequestId = 0
@@ -459,14 +264,10 @@ async function ensureArabicFontLoaded(fontId) {
 
 export const usePlayerStore = defineStore('player', {
   state: () => ({
-    currentSurahNum: 1,
-    currentReciter: 'alafasy',
-    currentTranslation: detectTranslationFromLocale(),
-    currentVerseIndex: 0,
+    // Every persisted preference, with its default (see settingsSchema.js).
+    ...prefDefaults(),
     verses: [],
     translationVerses: [],
-    // Additional translations stacked under the primary one (alquran.cloud edition ids).
-    extraTranslations: [],
     extraTranslationVerses: [], // [{ id, name, verses }]
     // Full surah audio (qurancdn.com)
     playbackMode: null, // 'full' | 'verse'
@@ -481,62 +282,21 @@ export const usePlayerStore = defineStore('player', {
     audioFallbacksTried: [],
     // True while a runtime switch is fetching the next source's data.
     audioFallbackPending: false,
-    arabicFont: 'amiri-quran',
-    arabicFontSize: _responsiveDefaults.arabicFontSize,
-    translationFontSize: _responsiveDefaults.translationFontSize,
-    contentWidth: _responsiveDefaults.contentWidth,
-    theme: 'light',
-    uiLanguage: 'en',
-    autoHideControls: true,
     currentWordIndex: -1,
-    wordHighlight: true,
-    highlightStyle: 'flow', // 'glow' | 'background' | 'underline' | 'minimal' | 'sweep' | 'flow'
-    // Per-verse action button visibility (under the verse number).
-    verseActions: { bookmark: true, share: true, copy: true, tafsir: true },
-    tafsirSource: 169, // quran.com tafsir id (default: Ibn Kathir, abridged, en)
-    // Show clickable footnote markers in the primary translation (when available).
-    showFootnotes: true,
-    // Render the traditional end-of-ayah ornament inline instead of the number badge.
-    verseEndOrnament: false,
-    // Justify the Arabic text block (mushaf style) instead of centering it.
-    justifyText: false,
-    // Continuous reading layout (all verses scrollable) vs single-verse focus.
-    readingMode: false,
-    // Read mode: text-first continuous layout, compact player, select without auto-play.
-    readMode: false,
     // Soft audio failure: text loaded but playback is unavailable for this surah/reciter.
     audioUnavailable: false,
     // Why the last audio load failed: 'network' (worth retrying), 'unavailable'
     // (no source for this surah/reciter), or null.
     audioErrorKind: null,
-    // Tajweed coloring (quran.com annotated text); loaded on demand per surah.
-    tajweed: false,
     tajweedVerses: [],
-    // QCF v2 mushaf glyph rendering (quran.com per-page fonts); loaded per surah.
-    mushafMode: false,
     qcfVerses: [],
-    repeatMode: 'none', // 'none' | 'verse' | 'surah'
-    abRepeat: null, // { start: verseIndex, end: verseIndex } for A-B memorization loop
-    // Memorization: total plays per verse / per A-B pass (0 = forever), and
-    // seconds of silence between repeats.
-    verseRepeatCount: 0,
-    rangeRepeatCount: 0,
-    repeatGap: 0,
-    playbackSpeed: 1,
-    volume: 1,
-    animations: true,
     isLoading: false,
     // True while loadSurah has shown the text but is still resolving audio.
     audioLoading: false,
     error: null,
     errorKind: null, // 'text' | 'audio' | null
-    bookmarks: [],
     // Set once importBackup has written storage, until the page reloads.
     importPending: false,
-    recentSurahs: [],
-    // Offline downloads: { reciter, surah } entries explicitly cached for offline
-    // use. Keyed per reciter because the cached MP3s are reciter-specific URLs.
-    downloadedSurahs: [],
     downloadingSurah: null,
     // { current, total } file counts while a download is in flight, else null.
     downloadProgress: null,
@@ -1572,7 +1332,7 @@ export const usePlayerStore = defineStore('player', {
         return
       }
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(persistedPrefs(this)))
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(persistedPrefs(this, PREFS_VERSION)))
       } catch {
         // Ignore storage errors (private mode, quota, corrupt JSON).
       }
@@ -1580,7 +1340,10 @@ export const usePlayerStore = defineStore('player', {
 
     // Versioned backup of bookmarks and preferences for the Export action.
     exportBackup(now = new Date()) {
-      return buildBackup({ prefs: persistedPrefs(this), bookmarks: this.bookmarks }, now)
+      return buildBackup(
+        { prefs: persistedPrefs(this, PREFS_VERSION), bookmarks: this.bookmarks },
+        now
+      )
     },
 
     // Apply a backup returned by parseBackup(). Writes the result to storage
@@ -1590,7 +1353,7 @@ export const usePlayerStore = defineStore('player', {
     // settings taking precedence; 'replace' swaps both for the file's.
     // Device state (reading position, offline downloads) is always kept.
     importBackup(backup, { mode = 'merge' } = {}) {
-      const current = persistedPrefs(this)
+      const current = persistedPrefs(this, PREFS_VERSION)
       const imported = normalizePrefs(migratePrefs({ ...backup?.prefs, version: PREFS_VERSION }))
       for (const key of Object.keys(imported)) {
         if (imported[key] === undefined || key === 'version') {
@@ -1604,11 +1367,7 @@ export const usePlayerStore = defineStore('player', {
       }
       const base =
         mode === 'replace'
-          ? {
-              surah: current.surah,
-              verse: current.verse,
-              downloadedSurahs: current.downloadedSurahs
-            }
+          ? Object.fromEntries(DEVICE_PREF_KEYS.map(key => [key, current[key]]))
           : current
       const bookmarks =
         mode === 'replace'
@@ -1654,117 +1413,11 @@ export const usePlayerStore = defineStore('player', {
           // Defer so field assignment below is reflected in the write.
           queueMicrotask(() => this.writePreferencesNow())
         }
-        const savedArabicFont = prefs.arabicFont
-        if (prefs.surah) {
-          this.currentSurahNum = prefs.surah
-        }
-        if (prefs.verse !== undefined) {
-          this.currentVerseIndex = prefs.verse
-        }
-        if (prefs.reciter) {
-          this.currentReciter = prefs.reciter
-        }
-        if (prefs.translation) {
-          this.currentTranslation = prefs.translation
-        }
-        if (Array.isArray(prefs.extraTranslations)) {
-          this.extraTranslations = prefs.extraTranslations
-        }
-        if (prefs.arabicFontSize) {
-          this.arabicFontSize = prefs.arabicFontSize
-        }
-        if (prefs.translationFontSize) {
-          this.translationFontSize = prefs.translationFontSize
-        }
-        if (prefs.contentWidth) {
-          this.contentWidth = prefs.contentWidth
-        }
-        if (prefs.theme) {
-          this.theme = prefs.theme
-          applyThemeToDocument(prefs.theme)
-        }
-        if (prefs.uiLanguage) {
-          this.uiLanguage = prefs.uiLanguage
-        }
-        if (prefs.autoHideControls !== undefined) {
-          this.autoHideControls = prefs.autoHideControls
-        }
-        if (prefs.wordHighlight !== undefined) {
-          this.wordHighlight = prefs.wordHighlight
-        }
-        if (prefs.highlightStyle && HIGHLIGHT_STYLES.has(prefs.highlightStyle)) {
-          this.highlightStyle = prefs.highlightStyle
-        }
-        if (prefs.verseActions && typeof prefs.verseActions === 'object') {
-          this.verseActions = {
-            bookmark: prefs.verseActions.bookmark !== false,
-            share: prefs.verseActions.share !== false,
-            copy: prefs.verseActions.copy !== false,
-            tafsir: prefs.verseActions.tafsir !== false
-          }
-        }
-        if (typeof prefs.tafsirSource === 'number' && TAFSIR_IDS.has(prefs.tafsirSource)) {
-          this.tafsirSource = prefs.tafsirSource
-        }
-        if (prefs.showFootnotes !== undefined) {
-          this.showFootnotes = !!prefs.showFootnotes
-        }
-        if (prefs.verseEndOrnament !== undefined) {
-          this.verseEndOrnament = !!prefs.verseEndOrnament
-        }
-        if (prefs.justifyText !== undefined) {
-          this.justifyText = !!prefs.justifyText
-        }
-        if (prefs.readingMode !== undefined) {
-          this.readingMode = !!prefs.readingMode
-        }
-        if (prefs.readMode !== undefined) {
-          this.readMode = !!prefs.readMode
-        }
-        if (prefs.tajweed !== undefined) {
-          this.tajweed = !!prefs.tajweed
-        }
-        if (prefs.mushafMode !== undefined) {
-          this.mushafMode = !!prefs.mushafMode
-        }
-        if (prefs.repeatMode && REPEAT_MODES.has(prefs.repeatMode)) {
-          this.repeatMode = prefs.repeatMode
-        }
-        if (prefs.verseRepeatCount !== undefined) {
-          this.verseRepeatCount = prefs.verseRepeatCount
-        }
-        if (prefs.rangeRepeatCount !== undefined) {
-          this.rangeRepeatCount = prefs.rangeRepeatCount
-        }
-        if (prefs.repeatGap !== undefined) {
-          this.repeatGap = prefs.repeatGap
-        }
-        if (prefs.abRepeat) {
-          this.abRepeat = { start: prefs.abRepeat.start, end: prefs.abRepeat.end }
-        }
-        if (prefs.playbackSpeed) {
-          this.playbackSpeed = prefs.playbackSpeed
-        }
-        if (typeof prefs.volume === 'number') {
-          this.volume = Math.max(0, Math.min(1, prefs.volume))
-        }
-        if (prefs.animations !== undefined) {
-          this.animations = prefs.animations
-          document.documentElement.classList.toggle('no-animations', !prefs.animations)
-        }
-        if (savedArabicFont) {
-          void this.applyArabicFont(savedArabicFont, { save: false })
+        applyPrefs(this, prefs)
+        if (prefs.arabicFont) {
+          void this.applyArabicFont(prefs.arabicFont, { save: false })
         } else {
           void ensureArabicFontLoaded(this.arabicFont)
-        }
-        if (Array.isArray(prefs.bookmarks)) {
-          this.bookmarks = prefs.bookmarks
-        }
-        if (Array.isArray(prefs.recentSurahs)) {
-          this.recentSurahs = prefs.recentSurahs
-        }
-        if (Array.isArray(prefs.downloadedSurahs)) {
-          this.downloadedSurahs = prefs.downloadedSurahs
         }
       } catch {
         // Ignore storage errors (private mode, quota, corrupt JSON).
