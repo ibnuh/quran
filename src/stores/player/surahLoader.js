@@ -52,6 +52,21 @@ function sanitizeAudioUrls(urls) {
   return filterAllowedAudioUrls(urls)
 }
 
+// Replace the loaded audio: 'full' (one surah file with verse timings) or
+// 'verse' (one file per verse). Callers set audioUnavailable themselves.
+function setAudio(store, mode, audioUrl, audioDurationMs, verseTimings, audioUrls) {
+  store.playbackMode = mode
+  store.audioUrl = audioUrl
+  store.audioDurationMs = audioDurationMs
+  store.verseTimings = verseTimings
+  store.audioUrls = audioUrls
+}
+
+// Drop the loaded audio so nothing is playable.
+function clearAudio(store) {
+  setAudio(store, null, null, 0, [], [])
+}
+
 // Apply a resolveAudioSource result to the store; anything not playable and
 // allowlisted marks audio unavailable.
 function applyAudioResult(store, audioResult) {
@@ -61,19 +76,18 @@ function applyAudioResult(store, audioResult) {
     audioResult &&
     (audioResult.mode === 'full' ? !!safeUrl : audioResult.mode === 'verse' && !!safeUrls.length)
   if (!playable) {
-    store.playbackMode = null
-    store.audioUrl = null
-    store.audioDurationMs = 0
-    store.verseTimings = []
-    store.audioUrls = []
+    clearAudio(store)
     store.audioUnavailable = true
     return
   }
-  store.playbackMode = audioResult.mode
-  store.audioUrl = safeUrl
-  store.audioDurationMs = Number(audioResult.audioDurationMs) || 0
-  store.verseTimings = audioResult.verseTimings || []
-  store.audioUrls = safeUrls
+  setAudio(
+    store,
+    audioResult.mode,
+    safeUrl,
+    Number(audioResult.audioDurationMs) || 0,
+    audioResult.verseTimings || [],
+    safeUrls
+  )
   store.audioUnavailable = false
 }
 
@@ -173,11 +187,7 @@ export const surahLoaderActions = {
       return false
     }
     this.audioFallbacksTried.push('everyayah')
-    this.playbackMode = 'verse'
-    this.audioUrl = null
-    this.audioDurationMs = 0
-    this.verseTimings = []
-    this.audioUrls = urls
+    setAudio(this, 'verse', null, 0, [], urls)
     this.currentWordIndex = -1
     this.audioUnavailable = false
     return true
@@ -238,11 +248,7 @@ export const surahLoaderActions = {
       if (!audioUrl) {
         continue
       }
-      this.playbackMode = 'full'
-      this.audioUrl = audioUrl
-      this.audioDurationMs = Number(data.duration) || 0
-      this.verseTimings = data.verseTimings
-      this.audioUrls = []
+      setAudio(this, 'full', audioUrl, Number(data.duration) || 0, data.verseTimings, [])
       this.currentWordIndex = -1
       this.audioUnavailable = false
       return true
@@ -377,11 +383,7 @@ export const surahLoaderActions = {
       // so it is never playable against the new text meanwhile.
       this.verses = textData.verses
       this.translationVerses = textData.translationVerses
-      this.playbackMode = null
-      this.audioUrl = null
-      this.audioDurationMs = 0
-      this.verseTimings = []
-      this.audioUrls = []
+      clearAudio(this)
       this.audioLoading = true
       if (this.currentVerseIndex >= this.verses.length) {
         this.currentVerseIndex = 0
@@ -424,10 +426,7 @@ export const surahLoaderActions = {
     const transientFailure = !audioResult && isTransientAudioError(audioError)
     if (this.audioUnavailable) {
       this.audioErrorKind = transientFailure ? 'network' : 'unavailable'
-    }
-
-    // Every API failed (or the reciter has none): use everyayah directly.
-    if (this.audioUnavailable) {
+      // Every API failed (or the reciter has none): use everyayah directly.
       this.useEveryAyahAudio()
     }
 
