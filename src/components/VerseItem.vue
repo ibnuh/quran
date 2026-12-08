@@ -42,7 +42,11 @@ defineEmits(['select'])
       >
         {{ toDisplayArabic(verse.text) }}
       </p>
-      <p class="text-sm sm:text-[0.85rem] leading-normal text-muted text-start" dir="auto">
+      <p
+        class="text-sm sm:text-[0.85rem] leading-normal text-muted text-start"
+        dir="auto"
+        :lang="store.currentTranslationLang"
+      >
         {{ translation.text }}
       </p>
     </div>

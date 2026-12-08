@@ -1,9 +1,10 @@
 <script setup>
-import { onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { usePlayerStore } from '../stores/player.js'
 import { useFocusTrap } from '../composables/useFocusTrap.js'
 import { useScreenReader } from '../composables/useScreenReader.js'
+import { MAX_NOTE_LENGTH } from '../utils/backup.js'
 
 const store = usePlayerStore()
 const emit = defineEmits(['close', 'select'])
@@ -11,7 +12,12 @@ const panelRef = ref(null)
 const { t } = useI18n()
 const { announce } = useScreenReader()
 
-useFocusTrap(panelRef, { onEscape: () => emit('close'), autoFocus: false })
+// Escape first leaves an open note editor, then closes the panel. (The trap
+// listens in the capture phase, so the textarea cannot intercept it itself.)
+useFocusTrap(panelRef, {
+  onEscape: () => (editingKey.value ? cancelEditingNote() : emit('close')),
+  autoFocus: false
+})
 
 function goToBookmark(index) {
   const bm = store.bookmarks[index]
@@ -44,6 +50,42 @@ function clearAllBookmarks() {
   store.bookmarks = []
   store.savePreferences()
   announce(t('panels.bookmarksCleared'))
+}
+
+// Per-bookmark note editor. One card edits at a time, keyed by surah/verse so
+// removing another bookmark while editing cannot retarget the draft.
+const editingKey = ref(null)
+const noteDraft = ref('')
+const noteFields = ref({})
+
+const keyOf = bm => `${bm.surahNum}-${bm.verseIndex}`
+
+async function startEditingNote(bm) {
+  editingKey.value = keyOf(bm)
+  noteDraft.value = bm.note || ''
+  await nextTick()
+  noteFields.value[editingKey.value]?.focus()
+}
+
+function cancelEditingNote() {
+  editingKey.value = null
+  noteDraft.value = ''
+}
+
+function saveNote() {
+  const index = store.bookmarks.findIndex(b => keyOf(b) === editingKey.value)
+  if (index >= 0) {
+    store.setBookmarkNote(index, noteDraft.value)
+    announce(t('panels.noteSaved'))
+  }
+  cancelEditingNote()
+}
+
+function onNoteKeydown(event) {
+  if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault()
+    saveNote()
+  }
 }
 
 onBeforeUnmount(disarmClear)
@@ -136,10 +178,66 @@ onBeforeUnmount(disarmClear)
                   v-if="bm.translationText"
                   class="text-xs text-muted/70 line-clamp-2 select-text text-start"
                   dir="auto"
+                  :lang="bm.translationLang"
                 >
                   {{ bm.translationText }}
                 </p>
+                <p
+                  v-if="bm.note && editingKey !== keyOf(bm)"
+                  class="bookmark-note mt-2 text-xs text-body whitespace-pre-wrap break-words text-start"
+                  dir="auto"
+                  data-testid="bookmark-note"
+                >
+                  {{ bm.note }}
+                </p>
               </button>
+              <div v-if="editingKey === keyOf(bm)" class="px-3.5 pb-3.5 space-y-2">
+                <textarea
+                  :ref="el => (noteFields[keyOf(bm)] = el)"
+                  v-model="noteDraft"
+                  class="w-full min-h-20 rounded-lg border border-border bg-card text-body text-sm p-2 resize-y"
+                  dir="auto"
+                  :maxlength="MAX_NOTE_LENGTH"
+                  :placeholder="$t('panels.notePlaceholder')"
+                  :aria-label="
+                    $t('panels.noteLabel', { surah: bm.surahName, verse: bm.verseNumber })
+                  "
+                  data-testid="bookmark-note-input"
+                  @keydown="onNoteKeydown"
+                ></textarea>
+                <div class="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    class="text-xs px-3 py-1.5 rounded-lg text-muted hover:bg-surface cursor-pointer"
+                    @click="cancelEditingNote"
+                  >
+                    {{ $t('panels.cancelNote') }}
+                  </button>
+                  <button
+                    type="button"
+                    class="text-xs px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-primary-dark cursor-pointer"
+                    data-testid="bookmark-note-save"
+                    @click="saveNote"
+                  >
+                    {{ $t('panels.saveNote') }}
+                  </button>
+                </div>
+              </div>
+              <div v-else class="px-3.5 pb-2.5 -mt-1.5">
+                <button
+                  type="button"
+                  class="text-xs text-muted hover:text-primary px-1 py-0.5 rounded cursor-pointer"
+                  data-testid="bookmark-note-edit"
+                  :aria-label="
+                    (bm.note ? $t('panels.editNote') : $t('panels.addNote')) +
+                    ': ' +
+                    $t('panels.noteLabel', { surah: bm.surahName, verse: bm.verseNumber })
+                  "
+                  @click="startEditingNote(bm)"
+                >
+                  {{ bm.note ? $t('panels.editNote') : $t('panels.addNote') }}
+                </button>
+              </div>
               <button
                 type="button"
                 class="bookmark-remove absolute top-2.5 end-2.5 shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-muted hover:bg-red-500/10 hover:text-red-500 transition-colors cursor-pointer"

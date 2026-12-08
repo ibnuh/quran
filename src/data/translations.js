@@ -68,7 +68,7 @@ export const LANGUAGES = [
   { code: 'yuw', name: 'Yau/Yuw' }
 ]
 
-export default [
+const TRANSLATIONS = [
   // English
   { identifier: 'en.sahih', englishName: 'Saheeh International', language: 'en' },
   { identifier: 'en.itani', englishName: 'Clear Quran (Talal Itani)', language: 'en' },
@@ -328,3 +328,26 @@ export default [
   // Yau/Yuw
   { identifier: 'qdc.798', englishName: 'Abdul Hamid Silika', language: 'yuw' }
 ]
+
+export default TRANSLATIONS
+
+const LANGUAGE_CODES = new Set(LANGUAGES.map(l => l.code))
+const LANGUAGE_BY_ID = new Map(TRANSLATIONS.map(t => [t.identifier, t.language]))
+
+// BCP 47 language code for a translation id, for the `lang` attribute on
+// translation text so screen readers pick the right voice. Returns undefined
+// when the language is unknown, which makes Vue omit the attribute instead of
+// declaring a wrong or invalid one.
+export function getTranslationLanguage(id) {
+  if (typeof id !== 'string') {
+    return undefined
+  }
+  const known = LANGUAGE_BY_ID.get(id)
+  if (known) {
+    return known
+  }
+  // alquran.cloud editions are named <lang>.<name>; quran.com ids (qdc.N)
+  // carry no language, so only trust the prefix when it is a known language.
+  const prefix = id.split('.')[0]
+  return LANGUAGE_CODES.has(prefix) ? prefix : undefined
+}

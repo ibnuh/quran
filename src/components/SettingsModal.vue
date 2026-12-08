@@ -6,13 +6,14 @@ import SearchSelect from './SearchSelect.vue'
 import ToggleRow from './ToggleRow.vue'
 import SURAHS from '../data/surahs.js'
 import RECITERS from '../data/reciters.js'
-import TRANSLATIONS, { LANGUAGES } from '../data/translations.js'
+import TRANSLATIONS, { LANGUAGES, getTranslationLanguage } from '../data/translations.js'
 import { translationHasFootnotes } from '../utils/translationText.js'
 import ARABIC_FONTS from '../data/fonts.js'
 import THEMES from '../data/themes.js'
 import { TAJWEED_RULES, tajweedColor } from '../utils/arabicText.js'
 import { t, UI_LOCALES } from '../i18n/index.js'
 import { safeLocalStorageRemove } from '../utils/storage.js'
+import { BackupError, MAX_BACKUP_BYTES, backupFileName, parseBackup } from '../utils/backup.js'
 import { isRtlDocument } from '../utils/direction.js'
 import {
   STORAGE_KEY,
@@ -155,6 +156,89 @@ async function forceUpdate() {
   }
 }
 
+// Backup: export to a JSON file, import with a merge/replace choice.
+const importInput = ref(null)
+const pendingImport = ref(null)
+const backupStatus = ref('')
+const backupError = ref('')
+
+const IMPORT_ERROR_KEYS = {
+  'too-large': 'settings.importErrorTooLarge',
+  'invalid-json': 'settings.importErrorInvalid',
+  'not-a-backup': 'settings.importErrorNotBackup',
+  'unsupported-version': 'settings.importErrorVersion',
+  empty: 'settings.importErrorEmpty',
+  storage: 'settings.importErrorStorage'
+}
+
+function showBackupError(err) {
+  const code = err instanceof BackupError ? err.code : 'invalid-json'
+  backupStatus.value = ''
+  backupError.value = t(IMPORT_ERROR_KEYS[code] || 'settings.importErrorInvalid')
+}
+
+function exportBackup() {
+  backupError.value = ''
+  const now = new Date()
+  const json = JSON.stringify(store.exportBackup(now), null, 2)
+  const url = window.URL.createObjectURL(new window.Blob([json], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = backupFileName(now)
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  // Revoking right away can cancel the download in Safari and Firefox.
+  setTimeout(() => window.URL.revokeObjectURL(url), 10000)
+  backupStatus.value = t('settings.backupExported')
+}
+
+function chooseImportFile() {
+  backupError.value = ''
+  backupStatus.value = ''
+  importInput.value?.click()
+}
+
+async function onImportFile(event) {
+  const input = event.target
+  const file = input.files?.[0]
+  // Clear the value so picking the same file again still fires change.
+  input.value = ''
+  pendingImport.value = null
+  if (!file) {
+    return
+  }
+  try {
+    if (file.size > MAX_BACKUP_BYTES) {
+      throw new BackupError('too-large')
+    }
+    pendingImport.value = parseBackup(await file.text())
+  } catch (err) {
+    showBackupError(err)
+  }
+}
+
+function cancelImport() {
+  pendingImport.value = null
+}
+
+function applyImport(mode) {
+  const backup = pendingImport.value
+  if (!backup) {
+    return
+  }
+  try {
+    store.importBackup(backup, { mode })
+  } catch (err) {
+    showBackupError(err)
+    return
+  }
+  pendingImport.value = null
+  backupStatus.value = t('settings.importApplied')
+  // Reload so every imported setting goes through the normal boot path.
+  window.location.reload()
+}
+
 // Reset settings
 function resetSettings() {
   if (confirm(t('settings.resetConfirm'))) {
@@ -166,15 +250,7 @@ function resetSettings() {
   }
 }
 
-function getLangFromTranslation(id) {
-  if (id.startsWith('qdc.')) {
-    const t = TRANSLATIONS.find(t => t.identifier === id)
-    return t ? t.language : 'en'
-  }
-  return id.split('.')[0] || 'en'
-}
-
-const selectedLanguage = ref(getLangFromTranslation(store.currentTranslation))
+const selectedLanguage = ref(getTranslationLanguage(store.currentTranslation) || 'en')
 
 const surahOptions = computed(() =>
   SURAHS.map(s => ({
@@ -683,6 +759,7 @@ function onLanguageChange(code) {
                 </div>
                 <p
                   class="text-muted font-light mt-2"
+                  lang="en"
                   :style="{ fontSize: store.translationFontSize + 'rem' }"
                 >
                   In the name of God
@@ -1016,6 +1093,109 @@ function onLanguageChange(code) {
                   {{ $t('settings.reset') }}
                 </button>
               </div>
+
+              <section class="space-y-2" aria-labelledby="settings-backup-title">
+                <h3 id="settings-backup-title" class="text-sm font-semibold text-body">
+                  {{ $t('settings.backupTitle') }}
+                </h3>
+                <p class="text-xs text-muted leading-relaxed">{{ $t('settings.backupHint') }}</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="backup-export"
+                    class="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-surface text-body text-sm hover:bg-border transition-colors cursor-pointer"
+                    @click="exportBackup"
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
+                    </svg>
+                    {{ $t('settings.exportBackup') }}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="backup-import"
+                    class="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-surface text-body text-sm hover:bg-border transition-colors cursor-pointer"
+                    @click="chooseImportFile"
+                  >
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                    >
+                      <path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z" />
+                    </svg>
+                    {{ $t('settings.importBackup') }}
+                  </button>
+                </div>
+                <input
+                  ref="importInput"
+                  type="file"
+                  accept="application/json,.json"
+                  class="hidden"
+                  data-testid="backup-file-input"
+                  tabindex="-1"
+                  aria-hidden="true"
+                  @change="onImportFile"
+                />
+                <div
+                  v-if="pendingImport"
+                  class="rounded-lg border border-border p-3 space-y-2"
+                  role="group"
+                  aria-labelledby="settings-import-summary"
+                >
+                  <p id="settings-import-summary" class="text-sm text-body">
+                    {{
+                      $t('settings.importSummary', {
+                        bookmarks: pendingImport.bookmarks.length,
+                        settings: Object.keys(pendingImport.prefs).length
+                      })
+                    }}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="backup-import-merge"
+                    class="w-full text-start px-3 py-2 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+                    @click="applyImport('merge')"
+                  >
+                    <span class="block text-sm font-medium">{{ $t('settings.importMerge') }}</span>
+                    <span class="block text-xs opacity-80">{{
+                      $t('settings.importMergeHint')
+                    }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="backup-import-replace"
+                    class="w-full text-start px-3 py-2 rounded-lg bg-surface text-red-500 hover:bg-border transition-colors cursor-pointer"
+                    @click="applyImport('replace')"
+                  >
+                    <span class="block text-sm font-medium">{{
+                      $t('settings.importReplace')
+                    }}</span>
+                    <span class="block text-xs opacity-80">{{
+                      $t('settings.importReplaceHint')
+                    }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="w-full px-3 py-1.5 rounded-lg text-xs text-muted hover:bg-surface transition-colors cursor-pointer"
+                    @click="cancelImport"
+                  >
+                    {{ $t('settings.importCancel') }}
+                  </button>
+                </div>
+                <p v-if="backupError" class="text-xs text-red-500" role="alert">
+                  {{ backupError }}
+                </p>
+                <p class="text-xs text-muted" role="status">{{ backupStatus }}</p>
+              </section>
 
               <div>
                 <h3 class="text-sm font-semibold text-body mb-3">{{ $t('settings.about') }}</h3>

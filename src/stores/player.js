@@ -26,7 +26,14 @@ import {
 } from '../utils/offlineDownloads.js'
 import { resolveTranslationSource } from '../utils/translationText.js'
 import { ensureQcfPageFont } from '../utils/qcfFonts.js'
-import { setUiLocale, t } from '../i18n/index.js'
+import { setUiLocale, t, UI_LOCALES } from '../i18n/index.js'
+import {
+  BackupError,
+  MAX_NOTE_LENGTH,
+  buildBackup,
+  mergeBookmarks,
+  sanitizeBookmarks
+} from '../utils/backup.js'
 import {
   STORAGE_KEY,
   PREFS_VERSION,
@@ -43,7 +50,7 @@ import {
 import SURAHS from '../data/surahs.js'
 import RECITERS from '../data/reciters.js'
 import ARABIC_FONTS, { getFontMetrics } from '../data/fonts.js'
-import TRANSLATIONS from '../data/translations.js'
+import TRANSLATIONS, { getTranslationLanguage } from '../data/translations.js'
 import THEMES, { applyThemeToDocument } from '../data/themes.js'
 import JUZS, { getJuzForVerse } from '../data/juzs.js'
 import TAFSIRS from '../data/tafsirs.js'
@@ -181,19 +188,6 @@ function migratePrefs(raw) {
   return prefs
 }
 
-function isValidBookmark(entry) {
-  return (
-    entry &&
-    typeof entry === 'object' &&
-    typeof entry.surahNum === 'number' &&
-    entry.surahNum >= 1 &&
-    entry.surahNum <= TOTAL_SURAHS &&
-    typeof entry.verseIndex === 'number' &&
-    entry.verseIndex >= 0 &&
-    Number.isFinite(entry.verseIndex)
-  )
-}
-
 // Validate persisted preferences, dropping values that no longer reference valid
 // reciters/themes/fonts/surahs so the store can fall back to defaults.
 function normalizePrefs(prefs) {
@@ -264,8 +258,12 @@ function normalizePrefs(prefs) {
   } else if (out.extraTranslations !== undefined) {
     out.extraTranslations = []
   }
+  if (out.uiLanguage !== undefined && !UI_LOCALES.some(l => l.code === out.uiLanguage)) {
+    out.uiLanguage = undefined
+  }
   if (Array.isArray(out.bookmarks)) {
-    out.bookmarks = out.bookmarks.filter(isValidBookmark)
+    // Rebuilds each entry from known fields, drops invalid ones and duplicates.
+    out.bookmarks = sanitizeBookmarks(out.bookmarks)
   } else if (out.bookmarks !== undefined) {
     out.bookmarks = []
   }
@@ -305,6 +303,47 @@ function normalizePrefs(prefs) {
     )
   }
   return out
+}
+
+// The preferences object persisted to localStorage (and the source of a backup).
+function persistedPrefs(store) {
+  return {
+    version: PREFS_VERSION,
+    surah: store.currentSurahNum,
+    verse: store.currentVerseIndex,
+    reciter: store.currentReciter,
+    translation: store.currentTranslation,
+    extraTranslations: store.extraTranslations,
+    arabicFont: store.arabicFont,
+    arabicFontSize: store.arabicFontSize,
+    translationFontSize: store.translationFontSize,
+    contentWidth: store.contentWidth,
+    theme: store.theme,
+    uiLanguage: store.uiLanguage,
+    autoHideControls: store.autoHideControls,
+    wordHighlight: store.wordHighlight,
+    highlightStyle: store.highlightStyle,
+    verseActions: store.verseActions,
+    tafsirSource: store.tafsirSource,
+    showFootnotes: store.showFootnotes,
+    verseEndOrnament: store.verseEndOrnament,
+    justifyText: store.justifyText,
+    readingMode: store.readingMode,
+    readMode: store.readMode,
+    tajweed: store.tajweed,
+    mushafMode: store.mushafMode,
+    repeatMode: store.repeatMode,
+    verseRepeatCount: store.verseRepeatCount,
+    rangeRepeatCount: store.rangeRepeatCount,
+    repeatGap: store.repeatGap,
+    abRepeat: store.abRepeat ? { surah: store.currentSurahNum, ...store.abRepeat } : null,
+    playbackSpeed: store.playbackSpeed,
+    volume: store.volume,
+    animations: store.animations,
+    bookmarks: store.bookmarks,
+    recentSurahs: store.recentSurahs,
+    downloadedSurahs: store.downloadedSurahs
+  }
 }
 
 function sanitizeAudioUrl(url) {
@@ -546,6 +585,8 @@ export const usePlayerStore = defineStore('player', {
     error: null,
     errorKind: null, // 'text' | 'audio' | null
     bookmarks: [],
+    // Set once importBackup has written storage, until the page reloads.
+    importPending: false,
     recentSurahs: [],
     // Offline downloads: { reciter, surah } entries explicitly cached for offline
     // use. Keyed per reciter because the cached MP3s are reciter-specific URLs.
@@ -561,9 +602,15 @@ export const usePlayerStore = defineStore('player', {
     currentReciterData: state => RECITERS.find(r => r.id === state.currentReciter),
     currentVerse: state => state.verses[state.currentVerseIndex] || null,
     currentTranslationVerse: state => state.translationVerses[state.currentVerseIndex] || null,
+    // Language of the primary translation, for the `lang` attribute on its text.
+    currentTranslationLang: state => getTranslationLanguage(state.currentTranslation),
     currentExtraTranslations: state =>
       state.extraTranslationVerses
-        .map(t => ({ name: t.name, text: t.verses[state.currentVerseIndex]?.text || '' }))
+        .map(t => ({
+          name: t.name,
+          lang: getTranslationLanguage(t.id),
+          text: t.verses[state.currentVerseIndex]?.text || ''
+        }))
         .filter(t => t.text),
     totalVerses: state => state.verses.length,
     showBismillah: state =>
@@ -1468,6 +1515,8 @@ export const usePlayerStore = defineStore('player', {
           verseNumber: verse.number,
           verseText: verse.text,
           translationText: translation?.text || '',
+          // Lets the bookmarks panel declare the snippet's language for screen readers.
+          translationLang: translation?.text ? this.currentTranslationLang : undefined,
           timestamp: Date.now()
         })
       }
@@ -1479,6 +1528,20 @@ export const usePlayerStore = defineStore('player', {
         this.bookmarks.splice(index, 1)
         this.savePreferences()
       }
+    },
+
+    setBookmarkNote(index, note) {
+      const bookmark = this.bookmarks[index]
+      if (!bookmark) {
+        return
+      }
+      const text = typeof note === 'string' ? note.slice(0, MAX_NOTE_LENGTH).trim() : ''
+      if (text) {
+        bookmark.note = text
+      } else {
+        delete bookmark.note
+      }
+      this.savePreferences()
     },
 
     addRecentSurah(num) {
@@ -1503,50 +1566,66 @@ export const usePlayerStore = defineStore('player', {
     },
 
     writePreferencesNow() {
+      // An import has written its result and the page is about to reload; a
+      // late save (verse advance, debounced flush) must not overwrite it.
+      if (this.importPending) {
+        return
+      }
       try {
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            version: PREFS_VERSION,
-            surah: this.currentSurahNum,
-            verse: this.currentVerseIndex,
-            reciter: this.currentReciter,
-            translation: this.currentTranslation,
-            extraTranslations: this.extraTranslations,
-            arabicFont: this.arabicFont,
-            arabicFontSize: this.arabicFontSize,
-            translationFontSize: this.translationFontSize,
-            contentWidth: this.contentWidth,
-            theme: this.theme,
-            uiLanguage: this.uiLanguage,
-            autoHideControls: this.autoHideControls,
-            wordHighlight: this.wordHighlight,
-            highlightStyle: this.highlightStyle,
-            verseActions: this.verseActions,
-            tafsirSource: this.tafsirSource,
-            showFootnotes: this.showFootnotes,
-            verseEndOrnament: this.verseEndOrnament,
-            justifyText: this.justifyText,
-            readingMode: this.readingMode,
-            readMode: this.readMode,
-            tajweed: this.tajweed,
-            mushafMode: this.mushafMode,
-            repeatMode: this.repeatMode,
-            verseRepeatCount: this.verseRepeatCount,
-            rangeRepeatCount: this.rangeRepeatCount,
-            repeatGap: this.repeatGap,
-            abRepeat: this.abRepeat ? { surah: this.currentSurahNum, ...this.abRepeat } : null,
-            playbackSpeed: this.playbackSpeed,
-            volume: this.volume,
-            animations: this.animations,
-            bookmarks: this.bookmarks,
-            recentSurahs: this.recentSurahs,
-            downloadedSurahs: this.downloadedSurahs
-          })
-        )
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(persistedPrefs(this)))
       } catch {
         // Ignore storage errors (private mode, quota, corrupt JSON).
       }
+    },
+
+    // Versioned backup of bookmarks and preferences for the Export action.
+    exportBackup(now = new Date()) {
+      return buildBackup({ prefs: persistedPrefs(this), bookmarks: this.bookmarks }, now)
+    },
+
+    // Apply a backup returned by parseBackup(). Writes the result to storage
+    // for loadPreferences to pick up on the reload the caller performs next,
+    // so imported prefs go through the same migrate/normalize path as saved
+    // ones. 'merge' keeps current bookmarks and adds new ones, with imported
+    // settings taking precedence; 'replace' swaps both for the file's.
+    // Device state (reading position, offline downloads) is always kept.
+    importBackup(backup, { mode = 'merge' } = {}) {
+      const current = persistedPrefs(this)
+      const imported = normalizePrefs(migratePrefs({ ...backup?.prefs, version: PREFS_VERSION }))
+      for (const key of Object.keys(imported)) {
+        if (imported[key] === undefined || key === 'version') {
+          delete imported[key]
+        }
+      }
+      // normalizePrefs keeps unknown translation ids for older saves; a file
+      // from elsewhere may only select a translation this app lists.
+      if (imported.translation !== undefined && !TRANSLATION_IDS.has(imported.translation)) {
+        delete imported.translation
+      }
+      const base =
+        mode === 'replace'
+          ? {
+              surah: current.surah,
+              verse: current.verse,
+              downloadedSurahs: current.downloadedSurahs
+            }
+          : current
+      const bookmarks =
+        mode === 'replace'
+          ? sanitizeBookmarks(backup?.bookmarks)
+          : mergeBookmarks(this.bookmarks, backup?.bookmarks)
+      const next = { ...base, ...imported, bookmarks, version: PREFS_VERSION }
+      if (savePrefsTimer) {
+        clearTimeout(savePrefsTimer)
+        savePrefsTimer = null
+      }
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      } catch {
+        throw new BackupError('storage')
+      }
+      this.importPending = true
+      return { bookmarks: bookmarks.length }
     },
 
     applyResponsiveDefaults() {

@@ -18,6 +18,7 @@ const html = ref('')
 
 const surahName = computed(() => store.currentSurah?.englishName || '')
 const verseNumber = computed(() => store.currentVerse?.number || 1)
+const tafsirLang = computed(() => TAFSIRS.find(s => s.id === store.tafsirSource)?.language)
 
 let requestId = 0
 async function load() {
@@ -114,6 +115,7 @@ watch(() => [store.tafsirSource, store.currentVerseIndex, store.currentSurahNum]
               v-else
               class="tafsir-body text-sm text-body leading-relaxed text-start"
               dir="auto"
+              :lang="tafsirLang"
               v-html="html"
             ></div>
           </div>
