@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sanitizeHtml, htmlToPlainText } from './html.js'
+import { sanitizeHtml, sanitizeHighlight, htmlToPlainText } from './html.js'
 
 describe('htmlToPlainText', () => {
   it('returns empty string for empty input', () => {
@@ -85,5 +85,33 @@ describe('sanitizeHtml', () => {
   it('blocks data: URLs in href', () => {
     const out = sanitizeHtml('<a href="data:text/html,<script>alert(1)</script>">x</a>')
     expect(out).not.toMatch(/data:/i)
+  })
+})
+
+describe('sanitizeHighlight', () => {
+  it('returns empty string for empty input', () => {
+    expect(sanitizeHighlight('')).toBe('')
+    expect(sanitizeHighlight(null)).toBe('')
+  })
+
+  it('keeps em match markers', () => {
+    expect(sanitizeHighlight('Have <em>mercy</em> on me')).toBe('Have <em>mercy</em> on me')
+  })
+
+  it('strips attributes from em', () => {
+    expect(sanitizeHighlight('<em class="x" onclick="alert(1)">a</em>')).toBe('<em>a</em>')
+  })
+
+  it('strips scripts, event handlers and other tags but keeps their text', () => {
+    const out = sanitizeHighlight(
+      '<a href="javascript:alert(1)">link</a><img src=x onerror="alert(1)"><script>alert(1)</script><b>bold</b>'
+    )
+    expect(out).toBe('linkbold')
+  })
+
+  it('drops footnote markers together with their digits', () => {
+    expect(sanitizeHighlight('Allah<sup foot_note="123">1</sup> is <em>merciful</em>')).toBe(
+      'Allah is <em>merciful</em>'
+    )
   })
 })
