@@ -40,10 +40,17 @@ export default defineConfig({
     __APP_VERSION__: JSON.stringify(commitHash)
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          'vue-vendor': ['vue', 'vue-router', 'pinia', 'vue-i18n']
+        // Rolldown (Vite 8) has no object-form manualChunks; group the Vue
+        // runtime, router, store and i18n (plus their @vue/@intlify deps) here.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vue-vendor',
+              test: /[\\/]node_modules[\\/](vue|vue-router|pinia|vue-i18n|@vue|@intlify)[\\/]/
+            }
+          ]
         }
       }
     }

@@ -6,18 +6,25 @@ test.beforeEach(async ({ page }) => {
   await startFresh(page)
 })
 
-function ids(violations) {
-  return violations.map(v => `${v.id} (${v.nodes.length})`)
-}
-
-test('main view has no WCAG 2 A/AA violations', async ({ page }) => {
-  // The verse fades in; mid-fade opacity reads as low contrast to axe.
+// Wait for finite CSS animations/transitions (e.g. the verse fade-in) to finish,
+// so axe doesn't sample text mid-fade and report a low contrast ratio.
+async function settleAnimations(page) {
   await page.waitForFunction(() =>
     document
       .getAnimations()
       .every(a => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)
   )
-  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+}
+
+function ids(violations) {
+  return violations.map(v => `${v.id} (${v.nodes.length})`)
+}
+
+test('main view has no WCAG 2 A/AA violations', async ({ page }) => {
+  await settleAnimations(page)
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa'])
+    .analyze()
   expect(ids(results.violations)).toEqual([])
 })
 
