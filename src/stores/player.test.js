@@ -859,6 +859,36 @@ describe('offline download cache', () => {
     })
   })
 
+  it('deletes the files already saved when a download is cancelled or fails', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    let calls = 0
+    vi.stubGlobal('fetch', (url, { signal }) => {
+      calls += 1
+      if (calls < 2) {
+        return Promise.resolve(new Response('mp3'))
+      }
+      return new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+      })
+    })
+    const store = loadedVerseStore()
+    const download = store.downloadCurrentSurah()
+    await vi.waitFor(() => expect(store.downloadProgress?.current).toBe(1))
+    expect(fake.urls('quran-audio-downloads')).toEqual([VERSE_URLS[0]])
+    store.cancelDownload()
+    await download
+    expect(fake.urls('quran-audio-downloads')).toEqual([])
+
+    calls = 0
+    vi.stubGlobal('fetch', async () =>
+      ++calls < 2 ? new Response('mp3') : new Response('', { status: 503 })
+    )
+    await store.downloadCurrentSurah()
+    expect(store.downloadError).toBe(true)
+    expect(fake.urls('quran-audio-downloads')).toEqual([])
+  })
+
   it('removes the manifest and every file even when the surah is not loaded', async () => {
     const fake = createFakeCacheStorage()
     vi.stubGlobal('caches', fake)

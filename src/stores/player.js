@@ -19,6 +19,7 @@ import {
   saveDownloadManifest,
   readDownloadManifest,
   deleteDownload,
+  deleteDownloadedAudio,
   isDownloadComplete,
   manifestAudioUrls,
   requestPersistentStorage
@@ -895,6 +896,9 @@ export const usePlayerStore = defineStore('player', {
       this.downloadError = false
       downloadAbortController = new AbortController()
       const signal = downloadAbortController.signal
+      // Files written so far; a partial download has no manifest, so nothing
+      // could find them later in the no-expiry cache.
+      const saved = []
       try {
         const rawUrls =
           this.playbackMode === 'full' ? (this.audioUrl ? [this.audioUrl] : []) : this.audioUrls
@@ -923,7 +927,9 @@ export const usePlayerStore = defineStore('player', {
           if (!res.ok) {
             throw new Error(`Download failed (HTTP ${res.status})`)
           }
-          if (!(await saveDownloadedAudio(url, res))) {
+          if (await saveDownloadedAudio(url, res)) {
+            saved.push(url)
+          } else {
             // No Cache API: still consume the body so the fetch completes.
             await res.arrayBuffer()
           }
@@ -941,6 +947,7 @@ export const usePlayerStore = defineStore('player', {
         if (err?.name !== 'AbortError') {
           this.downloadError = true
         }
+        await deleteDownloadedAudio(saved)
       } finally {
         this.downloadingSurah = null
         this.downloadProgress = null
@@ -969,8 +976,8 @@ export const usePlayerStore = defineStore('player', {
       this.savePreferences()
     },
 
-    // Cancel an in-flight offline download. Already fetched files stay cached,
-    // but the surah is not marked downloaded so the user can retry later.
+    // Cancel an in-flight offline download. Files fetched so far are deleted
+    // and the surah is not marked downloaded, so the user can retry later.
     cancelDownload() {
       if (downloadAbortController) {
         downloadAbortController.abort()

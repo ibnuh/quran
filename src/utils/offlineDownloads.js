@@ -66,6 +66,21 @@ export async function readDownloadManifest(reciter, surah) {
   }
 }
 
+// Delete audio files from the download cache (e.g. a cancelled download).
+export async function deleteDownloadedAudio(urls) {
+  const cache = urls.length ? await openDownloadCache() : null
+  if (!cache) {
+    return
+  }
+  try {
+    for (const url of urls) {
+      await cache.delete(url, { ignoreVary: true })
+    }
+  } catch {
+    // Best-effort.
+  }
+}
+
 // Delete a download's manifest and every audio file it lists.
 export async function deleteDownload(reciter, surah) {
   const cache = await openDownloadCache()
