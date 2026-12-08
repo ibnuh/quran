@@ -211,7 +211,6 @@ function clearRepeat() {
     >
       <span>{{ $t('controls.audioUnavailable') }}</span>
       <button
-        v-if="store.audioErrorKind !== 'unavailable'"
         type="button"
         class="text-primary font-medium underline-offset-2 hover:underline cursor-pointer"
         :aria-label="$t('controls.retryAudioAria')"

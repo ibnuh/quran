@@ -115,16 +115,6 @@ describe('audio unavailable banner', () => {
     expect(wrapper.find('.audio-unavailable').exists()).toBe(false)
   })
 
-  it('has no Retry when the reciter has no audio for the surah', async () => {
-    vi.mocked(fetchSurahAudio).mockRejectedValue(new ApiError('not-found', 'gone', 404))
-    vi.mocked(fetchVerseAudio).mockRejectedValue(new ApiError('not-found', 'gone', 404))
-    const store = storeFor(64)
-    await loadFully(store)
-    const banner = mountControls().find('.audio-unavailable')
-    expect(banner.exists()).toBe(true)
-    expect(banner.find('button').exists()).toBe(false)
-  })
-
   it('stays hidden while audio is still loading', async () => {
     const store = storeFor(63)
     store.verses = [{ number: 1, text: 'a' }]
