@@ -136,6 +136,7 @@ onBeforeUnmount(disarmClear)
                   v-if="bm.translationText"
                   class="text-xs text-muted/70 line-clamp-2 select-text text-start"
                   dir="auto"
+                  :lang="bm.translationLang"
                 >
                   {{ bm.translationText }}
                 </p>

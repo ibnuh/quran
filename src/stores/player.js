@@ -29,7 +29,7 @@ import {
 import SURAHS from '../data/surahs.js'
 import RECITERS from '../data/reciters.js'
 import ARABIC_FONTS, { getFontMetrics } from '../data/fonts.js'
-import TRANSLATIONS from '../data/translations.js'
+import TRANSLATIONS, { getTranslationLanguage } from '../data/translations.js'
 import THEMES, { applyThemeToDocument } from '../data/themes.js'
 import JUZS, { getJuzForVerse } from '../data/juzs.js'
 import TAFSIRS from '../data/tafsirs.js'
@@ -433,9 +433,15 @@ export const usePlayerStore = defineStore('player', {
     currentReciterData: state => RECITERS.find(r => r.id === state.currentReciter),
     currentVerse: state => state.verses[state.currentVerseIndex] || null,
     currentTranslationVerse: state => state.translationVerses[state.currentVerseIndex] || null,
+    // Language of the primary translation, for the `lang` attribute on its text.
+    currentTranslationLang: state => getTranslationLanguage(state.currentTranslation),
     currentExtraTranslations: state =>
       state.extraTranslationVerses
-        .map(t => ({ name: t.name, text: t.verses[state.currentVerseIndex]?.text || '' }))
+        .map(t => ({
+          name: t.name,
+          lang: getTranslationLanguage(t.id),
+          text: t.verses[state.currentVerseIndex]?.text || ''
+        }))
         .filter(t => t.text),
     totalVerses: state => state.verses.length,
     showBismillah: state =>
@@ -1295,6 +1301,8 @@ export const usePlayerStore = defineStore('player', {
           verseNumber: verse.number,
           verseText: verse.text,
           translationText: translation?.text || '',
+          // Lets the bookmarks panel declare the snippet's language for screen readers.
+          translationLang: translation?.text ? this.currentTranslationLang : undefined,
           timestamp: Date.now()
         })
       }

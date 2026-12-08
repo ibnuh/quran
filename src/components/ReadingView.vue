@@ -174,6 +174,7 @@ onMounted(() => nextTick(() => scrollToActive(false)))
           v-if="i !== store.currentVerseIndex"
           class="text-muted font-light mt-2 text-start leading-relaxed"
           dir="auto"
+          :lang="store.currentTranslationLang"
           :style="{ fontSize: store.translationFontSize * 0.92 + 'rem' }"
         >
           {{ plainTranslation(i) }}
@@ -185,6 +186,7 @@ onMounted(() => nextTick(() => scrollToActive(false)))
         v-if="i === store.currentVerseIndex"
         class="text-muted font-light mt-2 text-start leading-relaxed"
         dir="auto"
+        :lang="store.currentTranslationLang"
         :style="{ fontSize: store.translationFontSize * 0.92 + 'rem' }"
       >
         <template v-for="(seg, si) in activeTranslationSegments" :key="si">

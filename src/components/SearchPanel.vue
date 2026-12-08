@@ -91,7 +91,9 @@ const matchedVerses = computed(() => {
       results.push({
         index: i,
         number: store.verses[i]?.number ?? i + 1,
-        text: t?.text || store.verses[i]?.text || ''
+        text: t?.text || store.verses[i]?.text || '',
+        // Results fall back to the Arabic text when a verse has no translation.
+        lang: t?.text ? store.currentTranslationLang : 'ar'
       })
       if (results.length >= 12) {
         break
@@ -341,9 +343,12 @@ function clearQuery() {
                 class="shrink-0 mt-0.5 w-7 h-7 rounded-full bg-accent/10 text-accent text-xs font-bold flex items-center justify-center"
                 >{{ v.number }}</span
               >
-              <span class="min-w-0 text-sm text-body line-clamp-2 text-start" dir="auto">{{
-                v.text
-              }}</span>
+              <span
+                class="min-w-0 text-sm text-body line-clamp-2 text-start"
+                dir="auto"
+                :lang="v.lang"
+                >{{ v.text }}</span
+              >
             </button>
           </div>
         </div>

@@ -340,7 +340,13 @@ watch(
               </button>
             </div>
 
-            <p v-else class="fn-body text-body leading-relaxed whitespace-pre-wrap" :key="activeId">
+            <p
+              v-else
+              :key="activeId"
+              class="fn-body text-body leading-relaxed whitespace-pre-wrap"
+              dir="auto"
+              :lang="store.currentTranslationLang"
+            >
               {{ activeText }}
             </p>
           </div>

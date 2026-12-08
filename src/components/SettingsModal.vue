@@ -6,7 +6,7 @@ import SearchSelect from './SearchSelect.vue'
 import ToggleRow from './ToggleRow.vue'
 import SURAHS from '../data/surahs.js'
 import RECITERS from '../data/reciters.js'
-import TRANSLATIONS, { LANGUAGES } from '../data/translations.js'
+import TRANSLATIONS, { LANGUAGES, getTranslationLanguage } from '../data/translations.js'
 import { translationHasFootnotes } from '../utils/translationText.js'
 import ARABIC_FONTS from '../data/fonts.js'
 import THEMES from '../data/themes.js'
@@ -164,15 +164,7 @@ function resetSettings() {
   }
 }
 
-function getLangFromTranslation(id) {
-  if (id.startsWith('qdc.')) {
-    const t = TRANSLATIONS.find(t => t.identifier === id)
-    return t ? t.language : 'en'
-  }
-  return id.split('.')[0] || 'en'
-}
-
-const selectedLanguage = ref(getLangFromTranslation(store.currentTranslation))
+const selectedLanguage = ref(getTranslationLanguage(store.currentTranslation) || 'en')
 
 const surahOptions = computed(() =>
   SURAHS.map(s => ({
@@ -628,6 +620,7 @@ function onLanguageChange(code) {
                 </div>
                 <p
                   class="text-muted font-light mt-2"
+                  lang="en"
                   :style="{ fontSize: store.translationFontSize + 'rem' }"
                 >
                   In the name of God
