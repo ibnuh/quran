@@ -108,6 +108,12 @@ export default defineConfig({
             }
           },
           {
+            // Whole-Quran search: never cache type-ahead queries, so they cannot
+            // evict surah text from the quran-com-api cache below.
+            urlPattern: /^https:\/\/api\.quran\.com\/api\/v4\/search\b.*/i,
+            handler: 'NetworkOnly'
+          },
+          {
             // quran.com text, translations, tajweed, and tafsir.
             urlPattern: /^https:\/\/api\.quran\.com\/.*/i,
             handler: 'NetworkFirst',

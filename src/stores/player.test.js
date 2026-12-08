@@ -797,3 +797,68 @@ describe('everyayah fallback audio', () => {
     expect(store.useEveryAyahAudio()).toBe(false)
   })
 })
+
+describe('memorization repeat preferences', () => {
+  it('defaults to looping forever with no gap', () => {
+    const store = usePlayerStore()
+    expect(store.verseRepeatCount).toBe(0)
+    expect(store.rangeRepeatCount).toBe(0)
+    expect(store.repeatGap).toBe(0)
+  })
+
+  it('round-trips counts, gap and the A-B range for its surah', () => {
+    const store = usePlayerStore()
+    store.currentSurahNum = 36
+    store.setVerseRepeatCount(3)
+    store.setRangeRepeatCount(5)
+    store.setRepeatGap(2)
+    store.setAbRepeat(4, 9)
+    store.writePreferencesNow()
+
+    setActivePinia(createPinia())
+    const fresh = usePlayerStore()
+    fresh.loadPreferences()
+    expect(fresh.verseRepeatCount).toBe(3)
+    expect(fresh.rangeRepeatCount).toBe(5)
+    expect(fresh.repeatGap).toBe(2)
+    expect(fresh.abRepeat).toEqual({ start: 4, end: 9 })
+  })
+
+  it('drops invalid counts, gaps and ranges', () => {
+    localStorage.setItem(
+      'quran-player-prefs',
+      JSON.stringify({
+        surah: 1,
+        verseRepeatCount: 11,
+        rangeRepeatCount: -1,
+        repeatGap: 4,
+        // Al-Faatiha has 7 ayahs, so index 7 is out of range.
+        abRepeat: { surah: 1, start: 2, end: 7 }
+      })
+    )
+    const store = usePlayerStore()
+    store.loadPreferences()
+    expect(store.verseRepeatCount).toBe(0)
+    expect(store.rangeRepeatCount).toBe(0)
+    expect(store.repeatGap).toBe(0)
+    expect(store.abRepeat).toBe(null)
+  })
+
+  it('ignores a saved range that belongs to another surah', () => {
+    localStorage.setItem(
+      'quran-player-prefs',
+      JSON.stringify({ surah: 2, abRepeat: { surah: 1, start: 0, end: 1 } })
+    )
+    const store = usePlayerStore()
+    store.loadPreferences()
+    expect(store.abRepeat).toBe(null)
+  })
+
+  it('clamps setter input to the supported options', () => {
+    const store = usePlayerStore()
+    store.setVerseRepeatCount(99)
+    store.setRepeatGap(7)
+    expect(store.verseRepeatCount).toBe(0)
+    expect(store.repeatGap).toBe(0)
+  })
+})

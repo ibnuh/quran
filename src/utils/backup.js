@@ -84,6 +84,11 @@ const PREF_FIELDS = {
   tajweed: asBoolean,
   mushafMode: asBoolean,
   repeatMode: asString(20),
+  // Counts and gap are range-checked by the store's normalizer. The A-B range
+  // is tied to a surah, like the reading position, so it is not carried over.
+  verseRepeatCount: v => (Number.isInteger(v) ? v : undefined),
+  rangeRepeatCount: v => (Number.isInteger(v) ? v : undefined),
+  repeatGap: v => (Number.isInteger(v) ? v : undefined),
   playbackSpeed: inRange(0.25, 4),
   volume: inRange(0, 1),
   animations: asBoolean,
