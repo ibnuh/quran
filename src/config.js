@@ -13,7 +13,11 @@ export const FOOTNOTES_ANNOUNCED_KEY = 'quran-footnotes-announced'
 // Set just before a user-accepted SW update reloads the page; cleared after boot recovery.
 export const SW_JUST_UPDATED_KEY = 'quran-sw-just-updated'
 // Runtime Workbox cache names for Quran audio (must match vite.config.js).
+// These expire and are purged on a service-worker update.
 export const AUDIO_RUNTIME_CACHE_NAMES = ['quran-audio-files', 'quran-verse-audio-files']
+// Explicit offline downloads: no expiry, never purged on update, and served by
+// the service worker before the runtime caches (literal in vite.config.js).
+export const AUDIO_DOWNLOAD_CACHE_NAME = 'quran-audio-downloads'
 // Bump when the persisted preferences shape changes in a non-additive way.
 export const PREFS_VERSION = 3
 

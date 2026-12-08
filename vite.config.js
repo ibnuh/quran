@@ -21,6 +21,20 @@ function sitemapPlugin() {
   }
 }
 
+// Workbox plugin for the two audio routes. Explicit offline downloads live in
+// their own cache (AUDIO_DOWNLOAD_CACHE_NAME in src/config.js) with no expiry,
+// so serve them before the runtime cache. Download fetches use cache: 'no-store'
+// and are kept out of the runtime cache so each file is stored once.
+// This object is stringified into the service worker: keep it self-contained.
+const audioDownloadsPlugin = {
+  cachedResponseWillBeUsed: async ({ request, cachedResponse }) =>
+    (await caches.match(request.url, {
+      cacheName: 'quran-audio-downloads',
+      ignoreVary: true
+    })) || cachedResponse,
+  cacheWillUpdate: async ({ request, response }) => (request.cache === 'no-store' ? null : response)
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(commitHash)
@@ -129,9 +143,12 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'quran-audio-files',
-              rangeRequests: true,
               cacheableResponse: { statuses: [0, 200, 206] },
-              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 }
+              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              // Plugins run in key order: downloads must be swapped in before
+              // RangeRequestsPlugin slices the response for a Range request.
+              plugins: [audioDownloadsPlugin],
+              rangeRequests: true
             }
           },
           {
@@ -141,9 +158,10 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'quran-verse-audio-files',
-              rangeRequests: true,
               cacheableResponse: { statuses: [0, 200, 206] },
-              expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 30 }
+              expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              plugins: [audioDownloadsPlugin],
+              rangeRequests: true
             }
           }
         ]

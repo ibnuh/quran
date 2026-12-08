@@ -77,6 +77,8 @@ export default {
     sleepEndVerseShort: 'آیت',
     sleepEndSurahShort: 'سورت',
     audioUnavailable: 'اس سورہ کے لیے آڈیو دستیاب نہیں',
+    retryAudio: 'دوبارہ کوشش',
+    retryAudioAria: 'آڈیو دوبارہ لوڈ کریں',
     playFailed: 'چلانے میں ناکامی۔ کنکشن چیک کریں اور دوبارہ کوشش کریں۔',
     retryPlay: 'دوبارہ کوشش',
     dismissPlayFailed: 'بند کریں',
