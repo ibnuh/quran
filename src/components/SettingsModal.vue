@@ -18,7 +18,9 @@ import {
   STORAGE_KEY,
   TIP_DISMISSED_KEY,
   FOOTNOTES_ANNOUNCED_KEY,
-  PWA_INSTALL_DISMISSED_KEY
+  PWA_INSTALL_DISMISSED_KEY,
+  REPEAT_COUNT_OPTIONS,
+  REPEAT_GAP_OPTIONS
 } from '../config.js'
 
 const store = usePlayerStore()
@@ -301,6 +303,11 @@ const VERSE_ACTIONS = [
   { key: 'share', labelKey: 'settings.actionShare' },
   { key: 'copy', labelKey: 'settings.actionCopy' }
 ]
+const REPEAT_COUNT_ROWS = [
+  { key: 'verseRepeatCount', set: n => store.setVerseRepeatCount(n) },
+  { key: 'rangeRepeatCount', set: n => store.setRangeRepeatCount(n) }
+]
+
 const REPEAT_MODES = [
   { value: 'none', label: 'Off' },
   { value: 'verse', label: 'Verse' },
@@ -512,6 +519,54 @@ function onLanguageChange(code) {
                     @click="store.setRepeatMode(mode.value)"
                   >
                     {{ $t('repeatModes.' + mode.value) }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-for="row in REPEAT_COUNT_ROWS" :key="row.key">
+                <label class="block text-sm font-medium text-muted mb-1">{{
+                  $t('settings.' + row.key)
+                }}</label>
+                <p class="text-xs text-muted mb-3">{{ $t('settings.' + row.key + 'Hint') }}</p>
+                <div class="grid grid-cols-6 gap-1.5" :data-repeat-count="row.key">
+                  <button
+                    v-for="n in REPEAT_COUNT_OPTIONS"
+                    :key="n"
+                    class="py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+                    :class="
+                      store[row.key] === n
+                        ? 'bg-primary text-white'
+                        : 'bg-surface text-body hover:bg-border'
+                    "
+                    :aria-pressed="store[row.key] === n"
+                    :aria-label="
+                      n === 0 ? $t('settings.repeatForever') : $t('settings.repeatTimes', { n })
+                    "
+                    @click="row.set(n)"
+                  >
+                    {{ n === 0 ? '∞' : n }}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-sm font-medium text-muted mb-3">{{
+                  $t('settings.repeatGap')
+                }}</label>
+                <div class="flex gap-1.5" data-repeat-gap>
+                  <button
+                    v-for="sec in REPEAT_GAP_OPTIONS"
+                    :key="sec"
+                    class="flex-1 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer"
+                    :class="
+                      store.repeatGap === sec
+                        ? 'bg-primary text-white'
+                        : 'bg-surface text-body hover:bg-border'
+                    "
+                    :aria-pressed="store.repeatGap === sec"
+                    @click="store.setRepeatGap(sec)"
+                  >
+                    {{ sec === 0 ? $t('settings.repeatGapOff') : sec + 's' }}
                   </button>
                 </div>
               </div>
