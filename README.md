@@ -66,7 +66,22 @@ npm test
 # Lint and format
 npm run lint
 npm run format
+
+# Check bundle size budgets (after npm run build)
+npm run size
 ```
+
+### Bundle size budgets
+
+CI runs `npm run size` after the build. [`scripts/check-bundle-size.js`](scripts/check-bundle-size.js) gzips every JS and CSS file in `dist/assets` and fails when a total goes over its budget:
+
+| Budget | What it covers | Limit (gzip) | Measured |
+| --- | --- | --- | --- |
+| `totalJs` | all JS chunks, including lazy panels and locales | 184 kB | 164.1 kB |
+| `totalCss` | all CSS files | 17.5 kB | 15.6 kB |
+| `entryJs` | the `index-*.js` entry chunk, which blocks first render | 84 kB | 74.7 kB |
+
+Limits sit about 12% above the measured sizes. When a change grows the bundle on purpose, re-run the check and raise the limit in the same PR so reviewers see it.
 
 ## Deployment
 

@@ -20,7 +20,8 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"src/**/*.{js,vue,css}\"",
-    "format:check": "prettier --check \"src/**/*.{js,vue,css}\""
+    "format:check": "prettier --check \"src/**/*.{js,vue,css}\"",
+    "size": "node scripts/check-bundle-size.js"
   },
   "dependencies": {
     "isomorphic-dompurify": "^3.22.0",
