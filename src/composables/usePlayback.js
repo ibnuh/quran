@@ -5,7 +5,10 @@ import JUZS from '../data/juzs.js'
 
 // Playback orchestration: play/pause, verse and surah navigation, repeat handling,
 // continuous cross-surah playback, and verse-mode audio preloading.
-export function usePlayback(store, audio) {
+// options.sleepTimer (useSleepTimer) lets playback pause at the end of a verse
+// or surah when the timer is set to one of those boundaries.
+export function usePlayback(store, audio, options = {}) {
+  const sleepTimer = options.sleepTimer || null
   const continuingPlayback = ref(false)
   // Surah that just finished when continuous play was requested. Resume only after
   // currentSurahNum advances past this value so we never replay the ended surah.
@@ -213,6 +216,17 @@ export function usePlayback(store, audio) {
       return timing.timestampTo
     }
     return store.verseTimings[index + 1]?.timestampFrom ?? null
+  }
+
+  // -- Sleep timer boundaries ("end of this verse/surah") --
+  function sleepBoundary() {
+    return sleepTimer?.endOf?.value || null
+  }
+
+  function finishSleep() {
+    cancelRepeatGap()
+    audio.pause()
+    sleepTimer?.complete?.()
   }
 
   // Pause that also cancels a pending repeat gap, which would otherwise
@@ -548,6 +562,16 @@ export function usePlayback(store, audio) {
     const full = store.playbackMode === 'full' && !!store.audioUrl
     const idx = store.currentVerseIndex
 
+    if (sleepBoundary() === 'verse') {
+      // Resume later from the next verse rather than replaying this one.
+      if (!full && store.canNextVerse) {
+        store.nextVerse()
+        store.currentWordIndex = -1
+      }
+      finishSleep()
+      return
+    }
+
     // A-B repeat (memorization) takes precedence over other repeat modes until
     // its pass count is used up; then playback carries on normally.
     const ab = activeRange()
@@ -573,6 +597,12 @@ export function usePlayback(store, audio) {
       store.nextVerse()
       void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
       preloadAhead()
+      return
+    }
+
+    // The surah finished.
+    if (sleepBoundary() === 'surah') {
+      finishSleep()
       return
     }
 
@@ -698,11 +728,17 @@ export function usePlayback(store, audio) {
   // active window, seek back. Ignore while seeking so scrubbing is not fought.
   watch(
     () => store.currentVerseIndex,
-    idx => {
+    (idx, prev) => {
       if (store.playbackMode !== 'full' || !audio.isPlaying.value) {
         return
       }
       if (gapTimer || audio.isSeeking?.value || audio.isVerseSeekActive?.()) {
+        return
+      }
+
+      // Sleep "end of this verse": the playhead ran into the next verse.
+      if (sleepBoundary() === 'verse' && idx === prev + 1) {
+        finishSleep()
         return
       }
 
@@ -731,6 +767,18 @@ export function usePlayback(store, audio) {
       }
       if (gapTimer || audio.isSeeking?.value || audio.isVerseSeekActive?.()) {
         return
+      }
+
+      if (sleepBoundary() === 'verse') {
+        const to = verseEndMs(store.currentVerseIndex)
+        if (to != null && timeMs + 40 >= to) {
+          if (store.canNextVerse) {
+            store.nextVerse()
+            store.currentWordIndex = -1
+          }
+          finishSleep()
+          return
+        }
       }
 
       const ab = activeRange()

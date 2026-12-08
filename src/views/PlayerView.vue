@@ -81,11 +81,15 @@ const statusBarFill = computed(() => {
   return activeThemeColors.value.primary
 })
 
-// -- Playback orchestration --
-const playback = usePlayback(store, audio)
-
 // -- Sleep timer --
-const sleepTimer = useSleepTimer(() => playback.pause())
+// Timed pauses fade the volume out first; "end of verse/surah" is handled by
+// playback, which pauses at that boundary.
+const sleepTimer = useSleepTimer(() => playback.pause(), {
+  onFade: gain => audio.setFadeGain(gain)
+})
+
+// -- Playback orchestration --
+const playback = usePlayback(store, audio, { sleepTimer })
 const {
   togglePlay,
   handlePrevVerse,
@@ -469,6 +473,7 @@ watch(
         :duration-ms="audio.duration.value"
         :sleep-minutes="sleepTimer.activeMinutes.value"
         :sleep-remaining-ms="sleepTimer.remainingMs.value"
+        :sleep-end-of="sleepTimer.endOf.value || ''"
         :compact="store.readMode"
         @toggle-play="togglePlay"
         @prev-verse="handlePrevVerse"

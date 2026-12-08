@@ -89,11 +89,11 @@ function createAudioMock({ playing = false } = {}) {
   }
 }
 
-function mountPlayback(store, audio) {
+function mountPlayback(store, audio, options) {
   let playback = null
   const Comp = defineComponent({
     setup() {
-      playback = usePlayback(store, audio)
+      playback = usePlayback(store, audio, options)
       return {}
     },
     template: '<div />'
@@ -352,21 +352,9 @@ describe('usePlayback memorization repeat', () => {
   function setup(storeOverrides = {}, { playing = true, sleepTimer } = {}) {
     const store = createStoreMock(storeOverrides)
     const audio = createAudioMock({ playing })
-    const { wrapper, playback } = mountPlayback2(store, audio, sleepTimer)
+    const { wrapper, playback } = mountPlayback(store, audio, { sleepTimer })
     const ended = audio.onEnded.mock.calls[0][0]
     return { store, audio, wrapper, playback, ended }
-  }
-
-  function mountPlayback2(store, audio, sleepTimer) {
-    let playback = null
-    const Comp = defineComponent({
-      setup() {
-        playback = usePlayback(store, audio, { sleepTimer })
-        return {}
-      },
-      template: '<div />'
-    })
-    return { wrapper: mount(Comp), playback }
   }
 
   function verseMode(extra = {}) {
@@ -495,6 +483,79 @@ describe('usePlayback memorization repeat', () => {
     ended()
     expect(store.currentVerseIndex).toBe(0)
     expect(audio.loadAndPlay).toHaveBeenCalledWith(VERSE_URLS[0])
+    wrapper.unmount()
+  })
+})
+
+describe('usePlayback sleep timer boundaries', () => {
+  function sleepTimerMock(endOf) {
+    const timer = { endOf: ref(endOf), complete: vi.fn(() => (timer.endOf.value = null)) }
+    return timer
+  }
+
+  function setup(storeOverrides, endOf) {
+    const store = createStoreMock(storeOverrides)
+    const audio = createAudioMock({ playing: true })
+    const sleepTimer = sleepTimerMock(endOf)
+    const { wrapper, playback } = mountPlayback(store, audio, { sleepTimer })
+    return { store, audio, sleepTimer, playback, wrapper, ended: audio.onEnded.mock.calls[0][0] }
+  }
+
+  const verseMode = {
+    playbackMode: 'verse',
+    audioUrl: null,
+    audioUrls: [
+      'https://audio.test/v1.mp3',
+      'https://audio.test/v2.mp3',
+      'https://audio.test/v3.mp3'
+    ]
+  }
+
+  it('pauses at the end of the verse and resumes from the next one (verse mode)', () => {
+    const { store, audio, sleepTimer, ended, wrapper } = setup(verseMode, 'verse')
+    ended()
+    expect(audio.pause).toHaveBeenCalled()
+    expect(audio.loadAndPlay).not.toHaveBeenCalled()
+    expect(sleepTimer.complete).toHaveBeenCalled()
+    expect(store.currentVerseIndex).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('pauses at the end of the verse even while it repeats', () => {
+    const { audio, ended, wrapper } = setup({ ...verseMode, repeatMode: 'verse' }, 'verse')
+    ended()
+    expect(audio.loadAndPlay).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('pauses at the end of the surah instead of continuing to the next', () => {
+    const { store, audio, sleepTimer, ended, wrapper } = setup(verseMode, 'surah')
+    ended()
+    ended()
+    expect(sleepTimer.complete).not.toHaveBeenCalled()
+    expect(store.currentVerseIndex).toBe(2)
+    ended()
+    expect(sleepTimer.complete).toHaveBeenCalled()
+    expect(audio.pause).toHaveBeenCalled()
+    expect(store.nextSurah).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('pauses a full-surah file at the verse boundary', async () => {
+    const { store, audio, sleepTimer, wrapper } = setup({}, 'verse')
+    audio.currentTimeMs.value = 9980
+    await nextTick()
+    expect(audio.pause).toHaveBeenCalled()
+    expect(sleepTimer.complete).toHaveBeenCalled()
+    expect(store.currentVerseIndex).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('pauses at the end of the surah file in full mode', () => {
+    const { store, audio, ended, wrapper } = setup({}, 'surah')
+    ended()
+    expect(audio.pause).toHaveBeenCalled()
+    expect(store.nextSurah).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

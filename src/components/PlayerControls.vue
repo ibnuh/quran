@@ -2,6 +2,8 @@
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
 import { SPEEDS, SLEEP_TIMER_OPTIONS, REPEAT_COUNT_OPTIONS } from '../config.js'
+import { SLEEP_END_OPTIONS } from '../composables/useSleepTimer.js'
+import { t } from '../i18n/index.js'
 import ProgressBar from './ProgressBar.vue'
 
 const store = usePlayerStore()
@@ -116,6 +118,8 @@ const props = defineProps({
   durationMs: { type: Number, default: 0 },
   sleepMinutes: { type: Number, default: 0 },
   sleepRemainingMs: { type: Number, default: 0 },
+  // 'verse' | 'surah' when the timer pauses at the end of the verse/surah.
+  sleepEndOf: { type: String, default: '' },
   // Read mode: hide progress/seek/speed/tools, keep nav + play.
   compact: { type: Boolean, default: false }
 })
@@ -162,11 +166,21 @@ function onVolumeInput(e) {
   store.setVolume(Number(e.target.value) / 100)
 }
 
-function selectSleep(minutes) {
-  emit('set-sleep', props.sleepMinutes === minutes ? 0 : minutes)
+function isSleepSelected(option) {
+  return typeof option === 'string' ? props.sleepEndOf === option : props.sleepMinutes === option
+}
+
+function selectSleep(option) {
+  emit('set-sleep', isSleepSelected(option) ? 0 : option)
 }
 
 const sleepLabel = computed(() => {
+  if (props.sleepEndOf === 'verse') {
+    return t('controls.sleepEndVerseShort')
+  }
+  if (props.sleepEndOf === 'surah') {
+    return t('controls.sleepEndSurahShort')
+  }
   if (!props.sleepMinutes) {
     return ''
   }
@@ -176,7 +190,9 @@ const sleepLabel = computed(() => {
   return `${m}:${s.toString().padStart(2, '0')}`
 })
 
-const toolsActive = computed(() => store.volume < 1 || !!store.abRepeat || props.sleepMinutes > 0)
+const toolsActive = computed(
+  () => store.volume < 1 || !!store.abRepeat || props.sleepMinutes > 0 || !!props.sleepEndOf
+)
 
 function onRangeCountChange(e) {
   store.setRangeRepeatCount(Number(e.target.value))
@@ -588,6 +604,24 @@ function clearRepeat() {
                       @click="selectSleep(m)"
                     >
                       {{ m }}m
+                    </button>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5 mt-1.5">
+                    <button
+                      v-for="opt in SLEEP_END_OPTIONS"
+                      :key="opt"
+                      class="text-xs py-1.5 rounded-md cursor-pointer transition-colors"
+                      :class="
+                        sleepEndOf === opt
+                          ? 'bg-primary/10 text-primary font-semibold'
+                          : 'bg-surface text-body hover:bg-primary/10 hover:text-primary'
+                      "
+                      :aria-pressed="sleepEndOf === opt"
+                      @click="selectSleep(opt)"
+                    >
+                      {{
+                        $t(opt === 'verse' ? 'controls.sleepEndVerse' : 'controls.sleepEndSurah')
+                      }}
                     </button>
                   </div>
                 </div>
