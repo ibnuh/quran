@@ -11,9 +11,13 @@ function ids(violations) {
 }
 
 test('main view has no WCAG 2 A/AA violations', async ({ page }) => {
-  const results = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa'])
-    .analyze()
+  // The verse fades in; mid-fade opacity reads as low contrast to axe.
+  await page.waitForFunction(() =>
+    document
+      .getAnimations()
+      .every(a => a.playState !== 'running' || a.effect?.getTiming().iterations === Infinity)
+  )
+  const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
   expect(ids(results.violations)).toEqual([])
 })
 
