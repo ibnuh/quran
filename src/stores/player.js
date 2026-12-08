@@ -30,74 +30,21 @@ import {
 } from '../utils/offlineDownloads.js'
 import { resolveTranslationSource } from '../utils/translationText.js'
 import { ensureQcfPageFont } from '../utils/qcfFonts.js'
-import { setUiLocale, t } from '../i18n/index.js'
+import { t } from '../i18n/index.js'
+import { MAX_NOTE_LENGTH } from '../utils/backup.js'
+import { isRepeatCount, prefDefaults } from './player/settingsSchema.js'
+import { preferencesActions, preferencesState } from './player/preferences.js'
+import { settingsActions, settingsGetters } from './player/settings.js'
 import {
-  BackupError,
-  MAX_NOTE_LENGTH,
-  buildBackup,
-  mergeBookmarks,
-  sanitizeBookmarks
-} from '../utils/backup.js'
-import {
-  DEFAULT_RECITER_ID,
-  DEVICE_PREF_KEYS,
-  TRANSLATION_IDS,
-  applyPrefs,
-  isRepeatCount,
-  isValidReciterId,
-  normalizePrefs,
-  persistedPrefs,
-  prefDefaults
-} from './player/settingsSchema.js'
-import {
-  STORAGE_KEY,
-  PREFS_VERSION,
-  TOTAL_SURAHS,
   REPEAT_GAP_OPTIONS,
   AUDIO_RUNTIME_CACHE_NAMES,
-  getResponsiveDefaults,
   isAllowedAudioUrl,
   filterAllowedAudioUrls
 } from '../config.js'
 import SURAHS from '../data/surahs.js'
 import RECITERS from '../data/reciters.js'
-import ARABIC_FONTS, { getFontMetrics } from '../data/fonts.js'
 import { getTranslationLanguage } from '../data/translations.js'
-import { applyThemeToDocument } from '../data/themes.js'
 import JUZS, { getJuzForVerse } from '../data/juzs.js'
-
-let autoThemeListenerBound = false
-let savePrefsTimer = null
-let prefsFlushStore = null
-let prefsFlushListenersBound = false
-
-function flushPendingPreferences() {
-  // Only flush when a debounced write is actually pending. Always writing on
-  // pagehide would overwrite localStorage that tests (or other tabs) just set
-  // before a reload, clobbering the intended prefs.
-  if (!savePrefsTimer) {
-    return
-  }
-  clearTimeout(savePrefsTimer)
-  savePrefsTimer = null
-  if (prefsFlushStore) {
-    prefsFlushStore.writePreferencesNow()
-  }
-}
-
-function ensurePrefsFlushListeners(store) {
-  prefsFlushStore = store
-  if (prefsFlushListenersBound || typeof window === 'undefined') {
-    return
-  }
-  prefsFlushListenersBound = true
-  window.addEventListener('pagehide', flushPendingPreferences)
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') {
-      flushPendingPreferences()
-    }
-  })
-}
 
 // Map a thrown ApiError to a user-facing, actionable message.
 function errorMessageFor(err, { isAudio = false } = {}) {
@@ -112,47 +59,6 @@ function errorMessageFor(err, { isAudio = false } = {}) {
     return isAudio ? t('errors.invalidAudio') : t('errors.invalidText')
   }
   return t('errors.generic')
-}
-
-// Versioned migrators run in order from the stored version up to PREFS_VERSION.
-// Key is the version being migrated *from*.
-const PREFS_MIGRATORS = {
-  // v1 -> v2: reciter was stored as a numeric cdnId (also handled in normalize).
-  1: prefs => {
-    const out = { ...prefs }
-    if (typeof out.reciter === 'number') {
-      const found = RECITERS.find(r => r.cdnId === out.reciter)
-      out.reciter = found ? found.id : undefined
-    }
-    return out
-  },
-  // v2 -> v3: downloadedSurahs held bare surah numbers, but cached MP3s are
-  // reciter-specific. Attribute legacy downloads to the stored reciter (the
-  // one most likely used to download them), falling back to the default.
-  2: prefs => {
-    const out = { ...prefs }
-    if (Array.isArray(out.downloadedSurahs)) {
-      const reciter = isValidReciterId(out.reciter) ? out.reciter : DEFAULT_RECITER_ID
-      out.downloadedSurahs = out.downloadedSurahs
-        .filter(n => typeof n === 'number' && n >= 1 && n <= TOTAL_SURAHS)
-        .map(n => ({ reciter, surah: n }))
-    }
-    return out
-  }
-}
-
-function migratePrefs(raw) {
-  let version = typeof raw?.version === 'number' && raw.version > 0 ? raw.version : 1
-  let prefs = { ...raw }
-  while (version < PREFS_VERSION) {
-    const migrate = PREFS_MIGRATORS[version]
-    if (typeof migrate === 'function') {
-      prefs = migrate(prefs) || prefs
-    }
-    version += 1
-  }
-  prefs.version = PREFS_VERSION
-  return prefs
 }
 
 function sanitizeAudioUrl(url) {
@@ -214,58 +120,11 @@ let loadAbortController = null
 let audioLoadGen = 0
 let downloadAbortController = null
 
-const loadedArabicFontFamilies = new Set()
-const pendingArabicFontLoads = new Map()
-let latestArabicFontRequestId = 0
-
-async function ensureArabicFontLoaded(fontId) {
-  if (typeof document === 'undefined' || !document.fonts) {
-    return
-  }
-
-  const font = ARABIC_FONTS.find(f => f.id === fontId)
-  if (!font) {
-    return
-  }
-
-  const primaryFamily = font.family.split(',')[0]?.trim()
-  if (!primaryFamily) {
-    return
-  }
-
-  if (loadedArabicFontFamilies.has(primaryFamily)) {
-    return
-  }
-
-  let loadPromise = pendingArabicFontLoads.get(primaryFamily)
-  if (!loadPromise) {
-    loadPromise = Promise.race([
-      Promise.all([
-        document.fonts.load(`400 1em ${primaryFamily}`, 'بِسْمِ'),
-        document.fonts.load(`400 2em ${primaryFamily}`, 'الرَّحْمَٰنِ')
-      ]),
-      new Promise(resolve => setTimeout(resolve, 2500))
-    ])
-      .then(() => {
-        loadedArabicFontFamilies.add(primaryFamily)
-      })
-      .catch(() => {
-        // Ignore font loading failures and fall back to the browser stack.
-      })
-      .finally(() => {
-        pendingArabicFontLoads.delete(primaryFamily)
-      })
-
-    pendingArabicFontLoads.set(primaryFamily, loadPromise)
-  }
-
-  await loadPromise
-}
-
 export const usePlayerStore = defineStore('player', {
   state: () => ({
     // Every persisted preference, with its default (see settingsSchema.js).
     ...prefDefaults(),
+    ...preferencesState(),
     verses: [],
     translationVerses: [],
     extraTranslationVerses: [], // [{ id, name, verses }]
@@ -295,8 +154,6 @@ export const usePlayerStore = defineStore('player', {
     audioLoading: false,
     error: null,
     errorKind: null, // 'text' | 'audio' | null
-    // Set once importBackup has written storage, until the page reloads.
-    importPending: false,
     downloadingSurah: null,
     // { current, total } file counts while a download is in flight, else null.
     downloadProgress: null,
@@ -304,6 +161,7 @@ export const usePlayerStore = defineStore('player', {
   }),
 
   getters: {
+    ...settingsGetters,
     currentSurah: state => SURAHS.find(s => s.number === state.currentSurahNum),
     currentReciterData: state => RECITERS.find(r => r.id === state.currentReciter),
     currentVerse: state => state.verses[state.currentVerseIndex] || null,
@@ -325,11 +183,6 @@ export const usePlayerStore = defineStore('player', {
     canNextVerse: state => state.currentVerseIndex < state.verses.length - 1,
     canPrevSurah: state => state.currentSurahNum > 1,
     canNextSurah: state => state.currentSurahNum < 114,
-    arabicFontFamily: state => {
-      const font = ARABIC_FONTS.find(f => f.id === state.arabicFont)
-      return font ? font.family : ARABIC_FONTS[0].family
-    },
-    arabicFontMetrics: state => getFontMetrics(state.arabicFont),
     currentTajweedSegments: state => {
       const raw = state.tajweedVerses[state.currentVerseIndex]
       return raw ? parseTajweed(raw) : []
@@ -368,6 +221,8 @@ export const usePlayerStore = defineStore('player', {
   },
 
   actions: {
+    ...preferencesActions,
+    ...settingsActions,
     // everyayah.com per-verse URLs for the loaded surah, or [] when the reciter
     // has no everyayah folder or the text is not loaded yet.
     everyAyahUrls() {
@@ -941,58 +796,6 @@ export const usePlayerStore = defineStore('player', {
       }
     },
 
-    setWordHighlight(val) {
-      this.wordHighlight = val
-      this.savePreferences()
-    },
-
-    setHighlightStyle(style) {
-      this.highlightStyle = style
-      this.savePreferences()
-    },
-
-    setVerseAction(name, value) {
-      if (name in this.verseActions) {
-        this.verseActions[name] = !!value
-        this.savePreferences()
-      }
-    },
-
-    setTafsirSource(id) {
-      this.tafsirSource = id
-      this.savePreferences()
-    },
-
-    setShowFootnotes(value) {
-      this.showFootnotes = !!value
-      this.savePreferences()
-    },
-
-    setVerseEndOrnament(value) {
-      this.verseEndOrnament = !!value
-      this.savePreferences()
-    },
-
-    setJustifyText(value) {
-      this.justifyText = !!value
-      this.savePreferences()
-    },
-
-    setReadingMode(value) {
-      this.readingMode = !!value
-      this.savePreferences()
-    },
-
-    setReadMode(value) {
-      this.readMode = !!value
-      this.savePreferences()
-    },
-
-    setUiLanguage(code) {
-      this.uiLanguage = setUiLocale(code)
-      this.savePreferences()
-    },
-
     async loadTajweed() {
       if (!this.tajweed) {
         return
@@ -1111,70 +914,6 @@ export const usePlayerStore = defineStore('player', {
       this.currentWordIndex = -1
       this.savePreferences()
       return this.loadSurah()
-    },
-
-    async applyArabicFont(id, { save = true } = {}) {
-      // Apply the id immediately so concurrent savePreferences (e.g. loadSurah)
-      // never rewrites localStorage with the previous default font.
-      this.arabicFont = id
-      if (save) {
-        this.savePreferences()
-      }
-      const requestId = ++latestArabicFontRequestId
-      await ensureArabicFontLoaded(id)
-      if (requestId !== latestArabicFontRequestId) {
-        return
-      }
-    },
-
-    setArabicFont(id) {
-      return this.applyArabicFont(id)
-    },
-
-    setArabicFontSize(size) {
-      this.arabicFontSize = size
-      this.savePreferences()
-    },
-
-    setTranslationFontSize(size) {
-      this.translationFontSize = size
-      this.savePreferences()
-    },
-
-    setContentWidth(width) {
-      this.contentWidth = width
-      this.savePreferences()
-    },
-
-    setTheme(id) {
-      this.theme = id
-      applyThemeToDocument(id)
-      this.savePreferences()
-    },
-
-    // Re-apply the theme when the OS color scheme changes (only matters for 'auto').
-    bindAutoTheme() {
-      if (autoThemeListenerBound || typeof window === 'undefined' || !window.matchMedia) {
-        return
-      }
-      autoThemeListenerBound = true
-      const mql = window.matchMedia('(prefers-color-scheme: dark)')
-      mql.addEventListener('change', () => {
-        if (this.theme === 'auto') {
-          applyThemeToDocument('auto')
-        }
-      })
-    },
-
-    setAutoHideControls(val) {
-      this.autoHideControls = val
-      this.savePreferences()
-    },
-
-    setAnimations(val) {
-      this.animations = val
-      document.documentElement.classList.toggle('no-animations', !val)
-      this.savePreferences()
     },
 
     setTranslation(id) {
@@ -1311,117 +1050,6 @@ export const usePlayerStore = defineStore('player', {
         this.recentSurahs.pop()
       }
       this.savePreferences()
-    },
-
-    // Immediate write for durable user actions (bookmarks, theme, surah). High-frequency
-    // callers (word highlight) already debounce via SAVE_PREFS_DEBOUNCE before calling.
-    // pagehide/visibility only flush a pending timer if one is ever scheduled.
-    savePreferences() {
-      ensurePrefsFlushListeners(this)
-      if (savePrefsTimer) {
-        clearTimeout(savePrefsTimer)
-        savePrefsTimer = null
-      }
-      this.writePreferencesNow()
-    },
-
-    writePreferencesNow() {
-      // An import has written its result and the page is about to reload; a
-      // late save (verse advance, debounced flush) must not overwrite it.
-      if (this.importPending) {
-        return
-      }
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(persistedPrefs(this, PREFS_VERSION)))
-      } catch {
-        // Ignore storage errors (private mode, quota, corrupt JSON).
-      }
-    },
-
-    // Versioned backup of bookmarks and preferences for the Export action.
-    exportBackup(now = new Date()) {
-      return buildBackup(
-        { prefs: persistedPrefs(this, PREFS_VERSION), bookmarks: this.bookmarks },
-        now
-      )
-    },
-
-    // Apply a backup returned by parseBackup(). Writes the result to storage
-    // for loadPreferences to pick up on the reload the caller performs next,
-    // so imported prefs go through the same migrate/normalize path as saved
-    // ones. 'merge' keeps current bookmarks and adds new ones, with imported
-    // settings taking precedence; 'replace' swaps both for the file's.
-    // Device state (reading position, offline downloads) is always kept.
-    importBackup(backup, { mode = 'merge' } = {}) {
-      const current = persistedPrefs(this, PREFS_VERSION)
-      const imported = normalizePrefs(migratePrefs({ ...backup?.prefs, version: PREFS_VERSION }))
-      for (const key of Object.keys(imported)) {
-        if (imported[key] === undefined || key === 'version') {
-          delete imported[key]
-        }
-      }
-      // normalizePrefs keeps unknown translation ids for older saves; a file
-      // from elsewhere may only select a translation this app lists.
-      if (imported.translation !== undefined && !TRANSLATION_IDS.has(imported.translation)) {
-        delete imported.translation
-      }
-      const base =
-        mode === 'replace'
-          ? Object.fromEntries(DEVICE_PREF_KEYS.map(key => [key, current[key]]))
-          : current
-      const bookmarks =
-        mode === 'replace'
-          ? sanitizeBookmarks(backup?.bookmarks)
-          : mergeBookmarks(this.bookmarks, backup?.bookmarks)
-      const next = { ...base, ...imported, bookmarks, version: PREFS_VERSION }
-      if (savePrefsTimer) {
-        clearTimeout(savePrefsTimer)
-        savePrefsTimer = null
-      }
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
-      } catch {
-        throw new BackupError('storage')
-      }
-      this.importPending = true
-      return { bookmarks: bookmarks.length }
-    },
-
-    applyResponsiveDefaults() {
-      const d = getResponsiveDefaults()
-      this.arabicFontSize = d.arabicFontSize
-      this.translationFontSize = d.translationFontSize
-      this.contentWidth = d.contentWidth
-    },
-
-    loadPreferences() {
-      this.bindAutoTheme()
-      ensurePrefsFlushListeners(this)
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY)
-        if (!saved) {
-          // First visit: apply responsive defaults
-          this.applyResponsiveDefaults()
-          void ensureArabicFontLoaded(this.arabicFont)
-          return
-        }
-
-        const raw = JSON.parse(saved)
-        const prefs = normalizePrefs(migratePrefs(raw))
-        // Always persist the current schema version after a successful load/migrate.
-        if (raw?.version !== PREFS_VERSION) {
-          // Defer so field assignment below is reflected in the write.
-          queueMicrotask(() => this.writePreferencesNow())
-        }
-        applyPrefs(this, prefs)
-        if (prefs.arabicFont) {
-          void this.applyArabicFont(prefs.arabicFont, { save: false })
-        } else {
-          void ensureArabicFontLoaded(this.arabicFont)
-        }
-      } catch {
-        // Ignore storage errors (private mode, quota, corrupt JSON).
-      }
     }
   }
 })
