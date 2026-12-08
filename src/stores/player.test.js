@@ -966,3 +966,128 @@ describe('reconcileDownloads', () => {
     expect(store.downloadedSurahs).toEqual([{ reciter: 'alafasy', surah: 36 }])
   })
 })
+
+// Route fetch by URL: verse text resolves at once, audio waits on a gate per
+// surah so tests can hold it open (like a hung CDN).
+function stubSurahApis() {
+  const gates = new Map()
+  const gate = n => {
+    if (!gates.has(n)) {
+      let open
+      const promise = new Promise(resolve => (open = resolve))
+      gates.set(n, { promise, open })
+    }
+    return gates.get(n)
+  }
+  const json = body => new Response(JSON.stringify(body), { status: 200 })
+  const fetchMock = vi.fn(async (url, { signal } = {}) => {
+    const audio = /audio_files\?chapter=(\d+)/.exec(url)
+    if (audio) {
+      const n = Number(audio[1])
+      const outcome = await Promise.race([
+        gate(n).promise,
+        new Promise((_, reject) =>
+          signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+        )
+      ])
+      if (outcome === 'network') {
+        throw new TypeError('Failed to fetch')
+      }
+      return json({
+        audio_files: [
+          {
+            audio_url: `https://download.quranicaudio.com/qdc/mock/${n}.mp3`,
+            duration: 5000,
+            verse_timings: []
+          }
+        ]
+      })
+    }
+    if (/\/editions\//.test(url)) {
+      return json({
+        code: 200,
+        data: [
+          {
+            ayahs: [
+              { numberInSurah: 1, text: 'a b' },
+              { numberInSurah: 2, text: 'c d' }
+            ]
+          },
+          {
+            ayahs: [
+              { numberInSurah: 1, text: 'one' },
+              { numberInSurah: 2, text: 'two' }
+            ]
+          }
+        ]
+      })
+    }
+    throw new TypeError('Failed to fetch')
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return { fetchMock, openAudio: (n, outcome = 'ok') => gate(n).open(outcome) }
+}
+
+describe('loadSurah shows text before audio', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function freshStore(surah) {
+    const store = usePlayerStore()
+    // A reciter with only full-surah audio and a translation no other test
+    // uses, so the module-level surah cache never short-circuits the load.
+    store.currentReciter = 'alafasy'
+    store.currentTranslation = 'en.text-first-test'
+    store.currentSurahNum = surah
+    return store
+  }
+
+  it('fills in verses while audio is still loading, then the audio', async () => {
+    const api = stubSurahApis()
+    const store = freshStore(50)
+    // Leftover audio from the previous surah must not stay playable.
+    store.playbackMode = 'full'
+    store.audioUrl = 'https://download.quranicaudio.com/qdc/mock/49.mp3'
+
+    await store.loadSurah()
+
+    expect(store.isLoading).toBe(false)
+    expect(store.audioLoading).toBe(true)
+    expect(store.verses.map(v => v.number)).toEqual([1, 2])
+    expect(store.audioUrl).toBe(null)
+    expect(store.canPlayAudio).toBe(false)
+    expect(store.audioUnavailable).toBe(false)
+
+    api.openAudio(50)
+    await vi.waitFor(() => expect(store.audioLoading).toBe(false))
+    expect(store.playbackMode).toBe('full')
+    expect(store.audioUrl).toBe('https://download.quranicaudio.com/qdc/mock/50.mp3')
+    expect(store.canPlayAudio).toBe(true)
+  })
+
+  it('ignores audio from a load that was superseded', async () => {
+    const api = stubSurahApis()
+    const store = freshStore(51)
+    await store.loadSurah()
+    expect(store.audioLoading).toBe(true)
+
+    await store.setSurah(52)
+    api.openAudio(52)
+    await vi.waitFor(() => expect(store.audioLoading).toBe(false))
+    api.openAudio(51)
+    await new Promise(r => setTimeout(r, 0))
+
+    expect(store.currentSurahNum).toBe(52)
+    expect(store.audioUrl).toBe('https://download.quranicaudio.com/qdc/mock/52.mp3')
+  })
+
+  it('does not download while the audio is still loading', async () => {
+    stubSurahApis()
+    const store = freshStore(53)
+    await store.loadSurah()
+    await store.downloadCurrentSurah()
+    expect(store.downloadError).toBe(false)
+    expect(store.downloadedSurahs).toEqual([])
+  })
+})

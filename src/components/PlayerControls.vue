@@ -124,10 +124,16 @@ const canPlay = computed(() => store.canPlayAudio)
 
 // Only show the unavailable banner after a surah has finished loading without
 // audio. On refresh/first paint, canPlay is false while data is still empty, which
-// used to flash this message for a frame.
+// used to flash this message for a frame. The text can also be on screen while
+// its audio is still resolving.
 const showAudioUnavailable = computed(
   () =>
-    !canPlay.value && !props.isPlaying && !store.isLoading && store.totalVerses > 0 && !store.error
+    !canPlay.value &&
+    !props.isPlaying &&
+    !store.isLoading &&
+    !store.audioLoading &&
+    store.totalVerses > 0 &&
+    !store.error
 )
 
 const emit = defineEmits([
@@ -337,7 +343,7 @@ function clearRepeat() {
                 ? $t('controls.pause')
                 : $t('controls.play')
         "
-        :title="!canPlay && !isPlaying ? $t('controls.audioUnavailable') : undefined"
+        :title="!canPlay && !isPlaying && !isLoading ? $t('controls.audioUnavailable') : undefined"
         @click="emit('toggle-play')"
       >
         <Transition name="play-icon" mode="out-in">

@@ -463,7 +463,7 @@ watch(
     >
       <PlayerControls
         :is-playing="audio.isPlaying.value"
-        :is-loading="audio.isLoading.value"
+        :is-loading="audio.isLoading.value || store.audioLoading"
         :is-seeking="audio.isSeeking.value"
         :play-failed="audio.playFailed.value"
         :progress="audio.progress.value"
