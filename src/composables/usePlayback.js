@@ -94,6 +94,138 @@ export function usePlayback(store, audio) {
     return store.canPlayAudio
   }
 
+  // -- Memorization repeat progress --
+  // Counts are total plays (0 = forever). Progress is transient: explicit
+  // navigation, a new range, or new counts start it over.
+  const verseRepeat = { index: -1, plays: 0, done: false }
+  let rangePlays = 0
+  const rangeDone = ref(false)
+  let gapTimer = null
+
+  function cancelRepeatGap() {
+    if (gapTimer) {
+      clearTimeout(gapTimer)
+      gapTimer = null
+    }
+  }
+
+  function resetVerseRepeat(index = -1) {
+    verseRepeat.index = index
+    verseRepeat.plays = 0
+    verseRepeat.done = false
+  }
+
+  function resetRepeatProgress() {
+    cancelRepeatGap()
+    resetVerseRepeat()
+    rangePlays = 0
+    rangeDone.value = false
+  }
+
+  // The A-B range while it still has passes left; null once its count is used up.
+  function activeRange() {
+    return rangeDone.value ? null : store.abRepeat
+  }
+
+  function isRangeActive() {
+    return !!activeRange()
+  }
+
+  // One play of verse `index` finished: true when it should play again.
+  // Once done, further end events for the same verse (time watcher, then
+  // `ended`) never count again.
+  function verseShouldRepeat(index) {
+    if (verseRepeat.index !== index) {
+      resetVerseRepeat(index)
+    }
+    if (verseRepeat.done) {
+      return false
+    }
+    verseRepeat.plays++
+    const limit = store.verseRepeatCount
+    if (limit && verseRepeat.plays >= limit) {
+      verseRepeat.done = true
+      return false
+    }
+    return true
+  }
+
+  // One pass of the A-B range finished: true when it should play again.
+  function rangeShouldRepeat() {
+    if (rangeDone.value) {
+      return false
+    }
+    rangePlays++
+    const limit = store.rangeRepeatCount
+    if (limit && rangePlays >= limit) {
+      rangeDone.value = true
+      return false
+    }
+    return true
+  }
+
+  // Run fn now, or after the configured silence between repeats. fn receives
+  // true when playback was paused for the gap and must be restarted.
+  function afterRepeatGap(fn) {
+    cancelRepeatGap()
+    const ms = (store.repeatGap || 0) * 1000
+    if (ms <= 0) {
+      fn(false)
+      return
+    }
+    const surah = store.currentSurahNum
+    audio.pause()
+    gapTimer = setTimeout(() => {
+      gapTimer = null
+      if (store.currentSurahNum === surah) {
+        fn(true)
+      }
+    }, ms)
+  }
+
+  // Play verse `index` from its start. With seek, the running full-surah element
+  // just jumps back instead of restarting.
+  function replayVerse(index, { seek = false } = {}) {
+    const moved = index !== store.currentVerseIndex
+    store.currentVerseIndex = index
+    store.currentWordIndex = -1
+    if (store.playbackMode === 'full' && store.audioUrl) {
+      const timing = store.verseTimings[index]
+      if (seek && timing) {
+        audio.seekTo(timing.timestampFrom)
+      } else {
+        void audio.playAt(store.audioUrl, timing ? timing.timestampFrom : null)
+      }
+    } else if (store.audioUrls.length) {
+      void audio.loadAndPlay(store.audioUrls[index])
+      if (moved) {
+        preloadAhead()
+      }
+    }
+  }
+
+  function verseEndMs(index) {
+    const timing = store.verseTimings[index]
+    if (!timing) {
+      return null
+    }
+    if (timing.timestampTo != null) {
+      return timing.timestampTo
+    }
+    return store.verseTimings[index + 1]?.timestampFrom ?? null
+  }
+
+  // Pause that also cancels a pending repeat gap, which would otherwise
+  // restart audio after an external pause (sleep timer, media keys).
+  function pause() {
+    cancelRepeatGap()
+    audio.pause()
+  }
+
+  function isRepeatGapPending() {
+    return gapTimer != null
+  }
+
   // True when the playhead is already inside the current verse window (within 750ms).
   function isNearCurrentVerse() {
     const timing = store.verseTimings[store.currentVerseIndex]
@@ -187,6 +319,8 @@ export function usePlayback(store, audio) {
         audioUnavailable: store.audioUnavailable
       })
     }
+    // Playing again during a repeat gap starts right away.
+    cancelRepeatGap()
     if (audio.isPlaying.value) {
       audio.pause()
       return
@@ -228,6 +362,7 @@ export function usePlayback(store, audio) {
   }
 
   function handlePrevVerse() {
+    resetRepeatProgress()
     store.prevVerse()
     if (store.playbackMode === 'full') {
       const timing = store.verseTimings[store.currentVerseIndex]
@@ -247,6 +382,7 @@ export function usePlayback(store, audio) {
     if (!store.canNextVerse) {
       return
     }
+    resetRepeatProgress()
     store.nextVerse()
     if (store.playbackMode === 'full') {
       const timing = store.verseTimings[store.currentVerseIndex]
@@ -273,6 +409,7 @@ export function usePlayback(store, audio) {
   // Pass { play: false } for read-mode focus without auto-play.
   function handleVerseSelect(index, options = {}) {
     const play = options.play !== false
+    resetRepeatProgress()
     store.setVerse(index)
     if (!play || !hasPlayableAudio()) {
       return
@@ -293,6 +430,7 @@ export function usePlayback(store, audio) {
   }
 
   function handleJumpToVerse(index) {
+    resetRepeatProgress()
     store.setVerse(index)
     const wasPlaying = audio.isPlaying.value
     if (store.playbackMode === 'full' && store.audioUrl) {
@@ -381,6 +519,7 @@ export function usePlayback(store, audio) {
   }
 
   function handleSeek(ratio) {
+    resetRepeatProgress()
     if (store.playbackMode === 'full' && store.audioUrl) {
       // A scrub is an explicit user action, so it is safe to attach the source here.
       // The target can then be queued against API duration while media bytes load.
@@ -405,55 +544,47 @@ export function usePlayback(store, audio) {
 
   // -- Audio "ended" handling: repeat modes, verse advance, continuous playback --
   audio.onEnded(() => {
-    // A-B repeat (memorization) takes precedence over other repeat modes.
-    const ab = store.abRepeat
+    cancelRepeatGap()
+    const full = store.playbackMode === 'full' && !!store.audioUrl
+    const idx = store.currentVerseIndex
+
+    // A-B repeat (memorization) takes precedence over other repeat modes until
+    // its pass count is used up; then playback carries on normally.
+    const ab = activeRange()
     if (ab) {
-      if (store.playbackMode === 'full' && store.audioUrl) {
-        const timing = store.verseTimings[ab.start]
-        if (timing) {
-          store.currentVerseIndex = ab.start
-          store.currentWordIndex = -1
-          void audio.playAt(store.audioUrl, timing.timestampFrom)
-        }
+      if (!full && idx < ab.end) {
+        store.nextVerse()
+        void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
+        preloadAhead()
         return
       }
-      if (store.currentVerseIndex >= ab.end) {
-        store.currentVerseIndex = ab.start
-        store.currentWordIndex = -1
-      } else {
-        store.nextVerse()
+      if (rangeShouldRepeat()) {
+        afterRepeatGap(() => replayVerse(ab.start))
+        return
       }
-      void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
-      preloadAhead()
+    }
+
+    if (store.repeatMode === 'verse' && verseShouldRepeat(idx)) {
+      afterRepeatGap(() => replayVerse(idx))
       return
     }
 
-    if (store.repeatMode === 'verse') {
-      if (store.playbackMode === 'full' && store.audioUrl) {
-        const timing = store.verseTimings[store.currentVerseIndex]
-        void audio.playAt(store.audioUrl, timing ? timing.timestampFrom : null)
-      } else {
-        void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
-      }
+    if (!full && store.canNextVerse) {
+      store.nextVerse()
+      void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
+      preloadAhead()
       return
     }
 
     if (store.repeatMode === 'surah') {
       store.currentVerseIndex = 0
       store.currentWordIndex = -1
-      if (store.playbackMode === 'full' && store.audioUrl) {
+      if (full) {
         void audio.playAt(store.audioUrl, 0)
       } else if (store.audioUrls.length) {
         void audio.loadAndPlay(store.audioUrls[0])
         preloadAhead()
       }
-      return
-    }
-
-    if (store.playbackMode === 'verse' && store.canNextVerse) {
-      store.nextVerse()
-      void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
-      preloadAhead()
       return
     }
 
@@ -519,6 +650,7 @@ export function usePlayback(store, audio) {
   watch(
     () => [store.currentSurahNum, store.currentReciter],
     () => {
+      resetRepeatProgress()
       if (continuingPlayback.value) {
         return
       }
@@ -551,6 +683,17 @@ export function usePlayback(store, audio) {
     }
   )
 
+  // A new range or new counts start the repeat progress over.
+  watch(
+    () => [
+      store.abRepeat?.start,
+      store.abRepeat?.end,
+      store.verseRepeatCount,
+      store.rangeRepeatCount
+    ],
+    () => resetRepeatProgress()
+  )
+
   // A-B and single-verse repeat in full mode: when the playhead leaves the
   // active window, seek back. Ignore while seeking so scrubbing is not fought.
   watch(
@@ -559,11 +702,11 @@ export function usePlayback(store, audio) {
       if (store.playbackMode !== 'full' || !audio.isPlaying.value) {
         return
       }
-      if (audio.isSeeking?.value || audio.isVerseSeekActive?.()) {
+      if (gapTimer || audio.isSeeking?.value || audio.isVerseSeekActive?.()) {
         return
       }
 
-      const ab = store.abRepeat
+      const ab = activeRange()
       if (!ab) {
         return
       }
@@ -586,26 +729,21 @@ export function usePlayback(store, audio) {
       if (store.playbackMode !== 'full' || !audio.isPlaying.value) {
         return
       }
-      if (audio.isSeeking?.value || audio.isVerseSeekActive?.()) {
+      if (gapTimer || audio.isSeeking?.value || audio.isVerseSeekActive?.()) {
         return
       }
 
-      const ab = store.abRepeat
+      const ab = activeRange()
       if (ab) {
         const startTiming = store.verseTimings[ab.start]
-        const endTiming = store.verseTimings[ab.end]
         if (!startTiming) {
           return
         }
-        const endMs =
-          endTiming?.timestampTo != null
-            ? endTiming.timestampTo
-            : store.verseTimings[ab.end + 1]?.timestampFrom
-        if (endMs != null && timeMs >= endMs) {
-          store.currentVerseIndex = ab.start
-          store.currentWordIndex = -1
-          audio.seekTo(startTiming.timestampFrom)
+        const endMs = verseEndMs(ab.end)
+        if (endMs != null && timeMs >= endMs && rangeShouldRepeat()) {
+          afterRepeatGap(paused => replayVerse(ab.start, { seek: !paused }))
         }
+        // Once the passes are used up, the playhead runs on past B.
         return
       }
 
@@ -618,19 +756,30 @@ export function usePlayback(store, audio) {
         return
       }
       const from = timing.timestampFrom
-      const to =
-        timing.timestampTo != null ? timing.timestampTo : store.verseTimings[idx + 1]?.timestampFrom
+      const to = verseEndMs(idx)
       if (to == null) {
         return
       }
-      // Left the verse window: either undershoot after seek, or advanced past end.
-      if (timeMs + 40 >= to || timeMs + 750 < from) {
+      // Undershoot after a seek: pull back into the verse without counting a play.
+      if (timeMs + 750 < from) {
         store.currentWordIndex = -1
         audio.seekTo(from)
+        return
+      }
+      if (timeMs + 40 < to) {
+        return
+      }
+      if (verseShouldRepeat(idx)) {
+        afterRepeatGap(paused => replayVerse(idx, { seek: !paused }))
+      } else if (store.canNextVerse) {
+        // Plays used up: move the verse lock along with the playhead.
+        store.nextVerse()
+        store.currentWordIndex = -1
       }
     }
   )
 
+  onBeforeUnmount(cancelRepeatGap)
   onBeforeUnmount(clearPreload)
 
   return {
@@ -648,6 +797,9 @@ export function usePlayback(store, audio) {
     handleGoToJuz,
     handleGoToBookmark,
     handleSeek,
-    handleSetSpeed
+    handleSetSpeed,
+    pause,
+    isRepeatGapPending,
+    isRangeActive
   }
 }

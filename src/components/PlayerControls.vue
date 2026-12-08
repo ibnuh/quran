@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
-import { SPEEDS, SLEEP_TIMER_OPTIONS } from '../config.js'
+import { SPEEDS, SLEEP_TIMER_OPTIONS, REPEAT_COUNT_OPTIONS } from '../config.js'
 import ProgressBar from './ProgressBar.vue'
 
 const store = usePlayerStore()
@@ -177,6 +177,10 @@ const sleepLabel = computed(() => {
 })
 
 const toolsActive = computed(() => store.volume < 1 || !!store.abRepeat || props.sleepMinutes > 0)
+
+function onRangeCountChange(e) {
+  store.setRangeRepeatCount(Number(e.target.value))
+}
 
 function setRepeatA() {
   const end = store.abRepeat ? store.abRepeat.end : store.currentVerseIndex
@@ -544,6 +548,21 @@ function clearRepeat() {
                       {{ $t('controls.clear') }}
                     </button>
                   </div>
+                  <label
+                    v-if="store.abRepeat"
+                    class="mt-2 flex items-center justify-between gap-2 text-xs text-muted"
+                  >
+                    <span>{{ $t('controls.rangeRepeatCount') }}</span>
+                    <select
+                      class="range-repeat-count bg-surface text-body rounded-md px-2 py-1 text-xs cursor-pointer"
+                      :value="store.rangeRepeatCount"
+                      @change="onRangeCountChange"
+                    >
+                      <option v-for="n in REPEAT_COUNT_OPTIONS" :key="n" :value="n">
+                        {{ n === 0 ? '∞' : n + '×' }}
+                      </option>
+                    </select>
+                  </label>
                 </div>
 
                 <!-- Sleep timer -->

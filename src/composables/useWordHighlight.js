@@ -5,7 +5,10 @@ import { t } from '../i18n/index.js'
 // Drives verse/word highlighting from audio playback time.
 // In "full" mode with word highlighting on, a requestAnimationFrame loop runs for
 // ~16ms precision; otherwise it falls back to the audio timeupdate event.
-export function useWordHighlight(store, audio, announce) {
+// options.isRangeActive reports whether the A-B range still loops (it stops once
+// its repeat count is used up); defaults to "a range is set".
+export function useWordHighlight(store, audio, announce, options = {}) {
+  const isRangeActive = options.isRangeActive || (() => !!store.abRepeat)
   let rafId = null
   let savePrefTimer = null
   let lastRafTimeMs = -1
@@ -43,13 +46,14 @@ export function useWordHighlight(store, audio, announce) {
     }
     // Single-verse repeat locks the highlighted verse; usePlayback seeks the
     // playhead back when it leaves the window.
-    if (store.repeatMode === 'verse' && !store.abRepeat) {
+    const ab = isRangeActive() ? store.abRepeat : null
+    if (store.repeatMode === 'verse' && !ab) {
       return store.currentVerseIndex
     }
     // A-B repeat: clamp index inside the selected range while playing.
-    if (store.abRepeat) {
+    if (ab) {
       const raw = store.getVerseIndexAtTime(timeMs)
-      return Math.min(store.abRepeat.end, Math.max(store.abRepeat.start, raw))
+      return Math.min(ab.end, Math.max(ab.start, raw))
     }
     return store.getVerseIndexAtTime(timeMs)
   }
