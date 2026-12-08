@@ -4,7 +4,9 @@ import {
   mockApi,
   installMockAudio,
   waitForSurahLoad,
-  playButton
+  startFresh,
+  playButton,
+  pauseButton
 } from './fixtures.js'
 
 const STORAGE_KEY = 'quran-player-prefs'
@@ -101,4 +103,32 @@ test('a stale downloads entry is dropped on boot', async ({ page }) => {
   const modal = page.getByRole('dialog', { name: 'Settings' })
   await modal.getByRole('tab', { name: 'App' }).click()
   await expect(modal.getByRole('button', { name: /Download this surah/ })).toBeVisible()
+})
+
+test('continuous playback waits for the next surah audio that loads after its text', async ({
+  page
+}) => {
+  mockApi(page)
+  // Hold surah 2's audio metadata until the test releases it.
+  const held = []
+  await page.route(/api\.qurancdn\.com\/.*chapter=2\b/, route => held.push(route))
+  await startFresh(page)
+
+  await playButton(page).click()
+  await expect(pauseButton(page)).toBeVisible()
+  // Jump to the last verse (60s into the 70s mock file) so the surah ends soon.
+  for (let i = 0; i < 6; i++) {
+    await page.getByLabel('Next verse').click()
+  }
+
+  await expect(page.locator('header p')).not.toContainText('Al-Faatiha', { timeout: 30000 })
+  await expect(page.locator('.verse-arabic').first()).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Loading audio' })).toBeVisible()
+
+  await expect.poll(() => held.length).toBeGreaterThan(0)
+  await page.unroute(/api\.qurancdn\.com\/.*chapter=2\b/)
+  for (const route of held) {
+    await route.fallback()
+  }
+  await expect(pauseButton(page)).toBeVisible()
 })
