@@ -209,6 +209,18 @@ export function mockApi(page) {
     })
   })
 
+  // Whole-Quran search (quran.com): empty by default so specs that type verse
+  // text never reach the live API. search.spec.js overrides this per test.
+  page.route(/api\.quran\.com\/api\/v4\/search/, route => {
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        search: { query: '', total_results: 0, current_page: 1, total_pages: 1, results: [] }
+      })
+    })
+  })
+
   // Mock qurancdn.com full-surah audio metadata.
   // duration is milliseconds (matches live API); verse timestamps are also ms.
   page.route(/api\.qurancdn\.com/, route => {
