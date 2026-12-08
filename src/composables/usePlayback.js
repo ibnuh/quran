@@ -61,8 +61,30 @@ export function usePlayback(store, audio, options = {}) {
   )
 
   // -- Source fallback --
-  // When the current source stalls or errors, switch this surah to everyayah
-  // per-verse audio (once per load) and carry on from the current verse.
+  // When the current source stalls or errors, switch this surah to the next
+  // fallback source (mp3quran full surah, then everyayah per verse; each once
+  // per load, see store.switchToFallbackAudio) and carry on from the current
+  // verse. The handler must answer synchronously, so it claims the failure and
+  // resumes once the switch, which may fetch timings, settles.
+  let fallbackWantsPlayback = false
+
+  function resumeOnNewSource(wantsPlayback) {
+    clearPreload()
+    if (store.currentVerseIndex >= store.totalVerses) {
+      store.currentVerseIndex = 0
+    }
+    if (!wantsPlayback) {
+      return
+    }
+    if (store.playbackMode === 'full') {
+      const timing = store.verseTimings[store.currentVerseIndex]
+      void audio.playAt(store.audioUrl, timing ? timing.timestampFrom : null)
+    } else {
+      void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
+      preloadAhead()
+    }
+  }
+
   if (typeof audio.onSourceFailed === 'function') {
     audio.onSourceFailed((failedUrl, { wantsPlayback = true } = {}) => {
       // Offline, every remote source fails the same way.
@@ -78,17 +100,22 @@ export function usePlayback(store, audio, options = {}) {
       if (!current || current !== failedUrl) {
         return false
       }
-      if (!store.useEveryAyahAudio()) {
+      // A switch is already under way: let it pick up this play request too.
+      if (store.audioFallbackPending) {
+        fallbackWantsPlayback = fallbackWantsPlayback || wantsPlayback
+        return true
+      }
+      if (!store.nextAudioFallback()) {
         return false
       }
-      clearPreload()
-      if (store.currentVerseIndex >= store.audioUrls.length) {
-        store.currentVerseIndex = 0
-      }
-      if (wantsPlayback) {
-        void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
-        preloadAhead()
-      }
+      fallbackWantsPlayback = wantsPlayback
+      void store.switchToFallbackAudio().then(switched => {
+        const play = fallbackWantsPlayback
+        fallbackWantsPlayback = false
+        if (switched) {
+          resumeOnNewSource(play)
+        }
+      })
       return true
     })
   }

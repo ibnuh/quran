@@ -2,16 +2,20 @@ import { defineStore } from 'pinia'
 import {
   fetchSurahText,
   fetchSurahTextQuranCom,
-  fetchSurahAudio,
-  fetchVerseAudio,
+  fetchMp3QuranAudio,
   fetchSurahTajweed,
   fetchSurahQcf,
   fetchTranslations,
   getCachedSurah,
   cacheSurah,
-  forgetCachedSurah,
-  ApiError
+  forgetCachedSurah
 } from '../services/api.js'
+import {
+  resolveAudioSource,
+  isTransientAudioError,
+  audioSourceForUrl,
+  remainingFallbackSources
+} from '../services/audioSources.js'
 import { parseTajweed } from '../utils/arabicText.js'
 import { buildEveryAyahUrls } from '../utils/everyAyah.js'
 import {
@@ -374,70 +378,7 @@ async function deleteUrlsFromAudioCaches(urls) {
   }
 }
 
-// Resolve playable audio for a surah: full-surah audio first, then per-verse.
-// Audio failure is soft (reading still works), so it resolves to { result, error }
-// and only rejects on abort.
-async function fetchAudioResult(reciter, surahNum, signal) {
-  let error = null
-  if (reciter?.cdnId) {
-    try {
-      const data = await fetchSurahAudio(reciter.cdnId, surahNum, signal)
-      return {
-        result: {
-          mode: 'full',
-          audioUrl: data.audioUrl,
-          audioDurationMs: data.duration,
-          verseTimings: data.verseTimings,
-          audioUrls: []
-        },
-        error: null
-      }
-    } catch (e) {
-      if (e.name === 'AbortError') {
-        throw e
-      }
-      // CDN failed; try per-verse below.
-      error = e
-    }
-  }
-  if (reciter?.cloudId) {
-    try {
-      const data = await fetchVerseAudio(reciter.cloudId, surahNum, signal)
-      return {
-        result: {
-          mode: 'verse',
-          audioUrl: null,
-          audioDurationMs: 0,
-          verseTimings: [],
-          audioUrls: data.audioUrls
-        },
-        error: null
-      }
-    } catch (e) {
-      if (e.name === 'AbortError') {
-        throw e
-      }
-      error = e
-    }
-  }
-  if (!reciter) {
-    error = new Error('Unknown reciter selected.')
-  } else if (!reciter.cdnId && !reciter.cloudId) {
-    error = new Error('No audio source available for this reciter.')
-  }
-  return { result: null, error }
-}
-
-// Network failures and server errors may clear up; a 404, a malformed
-// response, or a reciter without a source will not.
-function isTransientAudioError(err) {
-  if (err instanceof ApiError) {
-    return err.kind === 'network' || err.kind === 'http'
-  }
-  return err?.name === 'TypeError'
-}
-
-// Apply a fetchAudioResult result to the store; anything not playable and
+// Apply a resolveAudioSource result to the store; anything not playable and
 // allowlisted marks audio unavailable.
 function applyAudioResult(store, audioResult) {
   const safeUrl = sanitizeAudioUrl(audioResult?.audioUrl)
@@ -463,6 +404,9 @@ function applyAudioResult(store, audioResult) {
 }
 
 let loadAbortController = null
+// Bumped on every loadSurah, so an async source switch can tell that the
+// surah, reciter, or translation changed while it was fetching.
+let audioLoadGen = 0
 let downloadAbortController = null
 
 const _responsiveDefaults = getResponsiveDefaults()
@@ -532,9 +476,12 @@ export const usePlayerStore = defineStore('player', {
     verseTimings: [],
     // Per-verse audio (alquran.cloud, or the everyayah.com fallback)
     audioUrls: [],
-    // True once this surah load has switched to the everyayah fallback. The
-    // switch happens at most once per load so two dead sources cannot loop.
-    usingFallbackAudio: false,
+    // Fallback sources (services/audioSources.js) this surah load has already
+    // switched to. Each is tried at most once per load so dead sources cannot
+    // loop; a new load starts over from the preferred source.
+    audioFallbacksTried: [],
+    // True while a runtime switch is fetching the next source's data.
+    audioFallbackPending: false,
     arabicFont: 'amiri-quran',
     arabicFontSize: _responsiveDefaults.arabicFontSize,
     translationFontSize: _responsiveDefaults.translationFontSize,
@@ -650,6 +597,10 @@ export const usePlayerStore = defineStore('player', {
       const surah = SURAHS.find(s => s.number === state.downloadingSurah)
       return surah ? surah.englishName : ''
     },
+    // Which source the loaded audio comes from ('qurancdn', 'mp3quran',
+    // 'alquran-cloud', 'everyayah'), or null when nothing is loaded.
+    audioSource: state =>
+      audioSourceForUrl(state.playbackMode === 'full' ? state.audioUrl : state.audioUrls[0]),
     // True when the current surah has a playable, allowlisted audio source.
     canPlayAudio: state =>
       !state.audioUnavailable &&
@@ -674,7 +625,7 @@ export const usePlayerStore = defineStore('player', {
     // there is no fallback or this load already uses it. Not persisted: the next
     // load of the surah tries the primary source again.
     useEveryAyahAudio() {
-      if (this.usingFallbackAudio) {
+      if (this.audioFallbacksTried.includes('everyayah')) {
         return false
       }
       const urls = this.everyAyahUrls()
@@ -684,7 +635,7 @@ export const usePlayerStore = defineStore('player', {
       if (this.playbackMode === 'verse' && this.audioUrls[0] === urls[0]) {
         return false
       }
-      this.usingFallbackAudio = true
+      this.audioFallbacksTried.push('everyayah')
       this.playbackMode = 'verse'
       this.audioUrl = null
       this.audioDurationMs = 0
@@ -695,6 +646,72 @@ export const usePlayerStore = defineStore('player', {
       return true
     },
 
+    // The source a runtime failure of the current one would switch to, or
+    // null when none is left for this load.
+    nextAudioFallback() {
+      return (
+        remainingFallbackSources(this.audioSource, this.audioFallbacksTried).find(source =>
+          source === 'mp3quran'
+            ? !!this.currentReciterData?.mp3quran
+            : this.everyAyahUrls().length > 0
+        ) || null
+      )
+    },
+
+    // Switch the loaded surah to the next fallback source after the current
+    // one (mp3quran full surah, then everyayah per verse), skipping any that
+    // fail to load. Resolves true once switched. everyayah applies
+    // synchronously; mp3quran fetches its timings first, and the switch is
+    // dropped if a new load started or the audio changed meanwhile. Not
+    // persisted: the next load of the surah tries the preferred source again.
+    async switchToFallbackAudio() {
+      if (this.audioFallbackPending) {
+        return false
+      }
+      const gen = audioLoadGen
+      const signal = loadAbortController?.signal
+      const surah = this.currentSurahNum
+      const reciter = this.currentReciterData
+      for (;;) {
+        const source = this.nextAudioFallback()
+        if (!source) {
+          return false
+        }
+        if (source === 'everyayah') {
+          return this.useEveryAyahAudio()
+        }
+        // Claim the tier before awaiting so a repeat failure cannot start it twice.
+        this.audioFallbacksTried.push(source)
+        const before = this.audioSource
+        let data = null
+        this.audioFallbackPending = true
+        try {
+          data = await fetchMp3QuranAudio(reciter, surah, signal)
+        } catch {
+          // Unavailable for this surah; try the next source.
+        } finally {
+          if (gen === audioLoadGen) {
+            this.audioFallbackPending = false
+          }
+        }
+        if (gen !== audioLoadGen || signal?.aborted || this.audioSource !== before) {
+          return false
+        }
+        const audioUrl = sanitizeAudioUrl(data?.audioUrl)
+        if (!audioUrl) {
+          continue
+        }
+        this.playbackMode = 'full'
+        this.audioUrl = audioUrl
+        this.audioDurationMs = Number(data.duration) || 0
+        this.verseTimings = data.verseTimings
+        this.audioUrls = []
+        this.currentWordIndex = -1
+        this.audioUnavailable = false
+        return true
+      }
+    },
+
     async loadSurah() {
       // Abort any in-flight load
       if (loadAbortController) {
@@ -702,6 +719,7 @@ export const usePlayerStore = defineStore('player', {
       }
       loadAbortController = new AbortController()
       const signal = loadAbortController.signal
+      audioLoadGen += 1
 
       this.isLoading = true
       this.audioLoading = false
@@ -709,7 +727,8 @@ export const usePlayerStore = defineStore('player', {
       this.errorKind = null
       this.audioUnavailable = false
       this.audioErrorKind = null
-      this.usingFallbackAudio = false
+      this.audioFallbacksTried = []
+      this.audioFallbackPending = false
       this.audioDurationMs = 0
       // Tajweed text, QCF glyphs, and extra translations are surah-specific; reload.
       this.tajweedVerses = []
@@ -800,7 +819,7 @@ export const usePlayerStore = defineStore('player', {
                 },
                 error: null
               })
-            : fetchAudioResult(reciter, this.currentSurahNum, signal)
+            : resolveAudioSource(reciter, this.currentSurahNum, signal)
         ).catch(error => ({ result: null, error }))
 
         const { data: textData, error: textError } = await textSettled
@@ -870,7 +889,7 @@ export const usePlayerStore = defineStore('player', {
         this.audioErrorKind = transientFailure ? 'network' : 'unavailable'
       }
 
-      // Both APIs failed (or the reciter has neither): use everyayah directly.
+      // Every API failed (or the reciter has none): use everyayah directly.
       if (this.audioUnavailable) {
         this.useEveryAyahAudio()
       }
@@ -917,43 +936,25 @@ export const usePlayerStore = defineStore('player', {
 
       try {
         const source = resolveTranslationSource(this.currentTranslation)
-        const [textData, audioData] = await Promise.all([
+        // Same source order as loadSurah, so the cached entry matches what a
+        // fresh load would pick.
+        const [textData, { result }] = await Promise.all([
           source.kind === 'qurancom'
             ? fetchSurahTextQuranCom(nextNum, source.editionId)
             : fetchSurahText(nextNum, source.editionId),
-          reciter.cdnId
-            ? fetchSurahAudio(reciter.cdnId, nextNum).catch(() => null)
-            : Promise.resolve(null)
+          resolveAudioSource(reciter, nextNum)
         ])
-
-        let audioResult
-        if (audioData) {
-          const safeUrl = sanitizeAudioUrl(audioData.audioUrl)
-          if (!safeUrl) {
-            return
-          }
-          audioResult = {
-            playbackMode: 'full',
-            audioUrl: safeUrl,
-            audioDurationMs: audioData.duration,
-            verseTimings: audioData.verseTimings,
-            audioUrls: []
-          }
-        } else if (reciter.cloudId) {
-          const verseData = await fetchVerseAudio(reciter.cloudId, nextNum)
-          const safeUrls = sanitizeAudioUrls(verseData.audioUrls)
-          if (!safeUrls.length) {
-            return
-          }
-          audioResult = {
-            playbackMode: 'verse',
-            audioUrl: null,
-            audioDurationMs: 0,
-            verseTimings: [],
-            audioUrls: safeUrls
-          }
-        } else {
+        const safeUrl = sanitizeAudioUrl(result?.audioUrl)
+        const safeUrls = sanitizeAudioUrls(result?.audioUrls)
+        if (!result || (result.mode === 'full' ? !safeUrl : !safeUrls.length)) {
           return
+        }
+        const audioResult = {
+          playbackMode: result.mode,
+          audioUrl: result.mode === 'full' ? safeUrl : null,
+          audioDurationMs: result.audioDurationMs,
+          verseTimings: result.verseTimings,
+          audioUrls: result.mode === 'full' ? [] : safeUrls
         }
 
         cacheSurah(nextNum, this.currentTranslation, this.currentReciter, {
