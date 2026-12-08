@@ -74,6 +74,12 @@ export const MOBILE_TIP_TIMEOUT = 8000
 // -- Playback --
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
 export const SLEEP_TIMER_OPTIONS = [5, 10, 15, 30, 45, 60]
+// Memorization repeat counts are total plays; 0 means repeat forever (JSON
+// cannot persist Infinity).
+export const REPEAT_COUNT_OPTIONS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0]
+export const MAX_REPEAT_COUNT = 10
+// Seconds of silence between repeats.
+export const REPEAT_GAP_OPTIONS = [0, 1, 2, 3, 5]
 
 // Quran has 114 surahs.
 export const TOTAL_SURAHS = 114
