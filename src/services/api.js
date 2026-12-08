@@ -10,7 +10,9 @@ import {
   filterAllowedAudioUrls
 } from '../config.js'
 import { parseTranslationText } from '../utils/translationText.js'
-import { htmlToPlainText } from '../utils/html.js'
+import { htmlToPlainText, sanitizeHighlight } from '../utils/html.js'
+import SURAHS from '../data/surahs.js'
+import TRANSLATIONS from '../data/translations.js'
 
 // Error with a machine-readable kind so the UI can show specific, actionable messages.
 export class ApiError extends Error {
@@ -83,7 +85,10 @@ async function fetchWithRetry(url, retries = MAX_RETRIES, signal) {
 // one must not cancel the shared network request while other waiters remain.
 const inflight = new Map()
 
-async function fetchJsonDeduped(url, signal) {
+// Options: `retries` overrides MAX_RETRIES (type-ahead search wants fast
+// failure, not exponential backoff); `allowEmpty` resolves an empty 204 body to
+// null instead of throwing a JSON SyntaxError.
+async function fetchJsonDeduped(url, signal, { retries = MAX_RETRIES, allowEmpty = false } = {}) {
   let entry = inflight.get(url)
   // Do not join a request that is already being torn down.
   if (entry && entry.controller.signal.aborted) {
@@ -93,7 +98,10 @@ async function fetchJsonDeduped(url, signal) {
   if (!entry) {
     const controller = new AbortController()
     const promise = (async () => {
-      const res = await fetchWithRetry(url, MAX_RETRIES, controller.signal)
+      const res = await fetchWithRetry(url, retries, controller.signal)
+      if (allowEmpty && res.status === 204) {
+        return null
+      }
       return res.json()
     })()
     entry = { promise, controller, waiters: 0 }
@@ -401,4 +409,80 @@ export async function fetchSurahTextQuranCom(surahNumber, translationId, signal)
       }
     })
   }
+}
+
+// -- Whole-Quran search (quran.com v4) --
+
+export const SEARCH_PAGE_SIZE = 20
+
+// quran.com search filters the translations it searches by `language`. It
+// answers `language=ar` with an empty 204 (Arabic queries match the Quran text
+// whatever the language), so Arabic and unknown translations fall back to en.
+export function searchLanguageFor(translationId) {
+  const lang = TRANSLATIONS.find(t => t.identifier === translationId)?.language
+  return lang && lang !== 'ar' ? lang : 'en'
+}
+
+// Map one quran.com search response page to verse results. Rows with a
+// malformed or out-of-range verse_key are dropped so a tap can never navigate
+// to a surah/ayah that does not exist. Highlight HTML is sanitized here, so
+// consumers may render `translationHtml`/`arabicHtml` with v-html.
+export function mapQuranComSearch(data) {
+  const search = data?.search
+  if (!search || !Array.isArray(search.results)) {
+    throw new ApiError('invalid', 'Invalid search response')
+  }
+  const results = []
+  for (const r of search.results) {
+    const m = /^(\d{1,3}):(\d{1,3})$/.exec(String(r?.verse_key ?? ''))
+    if (!m) {
+      continue
+    }
+    const surah = Number(m[1])
+    const ayah = Number(m[2])
+    const info = SURAHS[surah - 1]
+    if (!info || ayah < 1 || ayah > info.numberOfAyahs) {
+      continue
+    }
+    const translation = Array.isArray(r.translations)
+      ? r.translations.find(t => typeof t?.text === 'string' && t.text)
+      : null
+    results.push({
+      verseKey: `${surah}:${ayah}`,
+      surah,
+      ayah,
+      arabicHtml: sanitizeHighlight(r.highlighted || r.text || ''),
+      translationHtml: translation ? sanitizeHighlight(translation.text) : '',
+      translationName: translation?.name || ''
+    })
+  }
+  const page = Number(search.current_page) || 1
+  const totalPages = Number(search.total_pages) || 0
+  return { results, page, totalPages }
+}
+
+function emptySearchPage(page) {
+  return { results: [], page, totalPages: 0 }
+}
+
+// Search every verse of the Quran (Arabic text and translations). Retries at
+// most once: stale type-ahead requests are aborted by the caller instead.
+export async function searchQuran(query, { page = 1, language = 'en' } = {}, signal) {
+  const q = String(query || '').trim()
+  if (!q) {
+    return emptySearchPage(page)
+  }
+  const url = lang =>
+    `${QURANCOM_API}/search?q=${encodeURIComponent(q)}&size=${SEARCH_PAGE_SIZE}&page=${page}&language=${encodeURIComponent(lang)}`
+  const opts = { retries: 1, allowEmpty: true }
+  let data = await fetchJsonDeduped(url(language), signal, opts)
+  // Some languages answer 204 instead of an empty result set; English always
+  // has translations to search, so retry there before giving up.
+  if (data === null && language !== 'en') {
+    data = await fetchJsonDeduped(url('en'), signal, opts)
+  }
+  if (data === null) {
+    return emptySearchPage(page)
+  }
+  return mapQuranComSearch(data)
 }

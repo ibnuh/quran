@@ -13,7 +13,7 @@ A clean, focused Quran reader and audio player with synchronized word-by-word hi
 - **Word-by-word highlighting** - follows along with the recitation using word-level timing data at ~60fps precision
 - **30+ reciters** - full surah audio via QuranCDN with per-verse fallback via AlQuran Cloud
 - **55+ translations in 28 languages** - English, Arabic, French, German, Turkish, Urdu, Indonesian, and more
-- **Search** - find any surah by name or number, or any verse in the current surah by its translation
+- **Search** - find any surah by name or number, jump to a reference like 2:255, match verses in the current surah by translation or Arabic text, or search the whole Quran (Arabic and translations, via the quran.com search API; needs a connection)
 - **Shareable deep links** - every verse has a canonical URL (`/2/255`); open it to jump straight there
 - **Copy verse** - copy the Arabic, translation, reference, and link in one tap
 - **A-B repeat** - loop a verse range for memorization (hifz)
