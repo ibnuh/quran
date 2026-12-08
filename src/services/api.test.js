@@ -4,6 +4,7 @@ import { stripBismillahFromVerse } from './api.js'
 // Re-import after each mock setup is not needed; exercise via public fetch helpers.
 import {
   fetchSurahText,
+  fetchMp3QuranAudio,
   ApiError,
   mapQuranComSearch,
   searchLanguageFor,
@@ -269,5 +270,63 @@ describe('whole-Quran search', () => {
       expect(fetchMock.mock.calls[1][0]).toMatch(/language=en$/)
       expect(out).toEqual({ results: [], page: 1, totalPages: 0 })
     })
+  })
+})
+
+describe('fetchMp3QuranAudio', () => {
+  const SUDAIS = { id: 'sudais', mp3quran: { slug: 'abdulrahman-sudais/r1', read: 54 } }
+  const fatihah = [
+    { ayah: 0, start_time: 0, end_time: 3000 },
+    ...Array.from({ length: 7 }, (_, i) => ({
+      ayah: i + 1,
+      start_time: 3000 + i * 1000,
+      end_time: 4000 + i * 1000
+    }))
+  ]
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('builds the audio URL and maps the timings', async () => {
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => fatihah }))
+    vi.stubGlobal('fetch', fetchMock)
+    const out = await fetchMp3QuranAudio(SUDAIS, 1)
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://www.mp3quran.net/api/v3/ayat_timing?surah=1&read=54'
+    )
+    expect(out.audioUrl).toBe('https://cdn.mp3quran.net/audio/abdulrahman-sudais/r1/001.mp3')
+    expect(out.duration).toBe(10000)
+    expect(out.verseTimings).toHaveLength(7)
+    expect(out.verseTimings[0]).toMatchObject({ timestampFrom: 0, timestampTo: 4000 })
+  })
+
+  it('rejects timings that do not match the ayah count', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => fatihah.slice(0, 7) }))
+    )
+    await expect(fetchMp3QuranAudio(SUDAIS, 1)).rejects.toMatchObject({ kind: 'invalid' })
+  })
+
+  it('treats a non-JSON body as an invalid response', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => JSON.parse('<br /><b>Deprecated</b>: ...[]')
+      }))
+    )
+    const err = await fetchMp3QuranAudio(SUDAIS, 46).catch(e => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err.kind).toBe('invalid')
+  })
+
+  it('fails without a network request for a reciter without a source', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(fetchMp3QuranAudio({ id: 'x' }, 1)).rejects.toMatchObject({ kind: 'invalid' })
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

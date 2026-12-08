@@ -11,6 +11,11 @@ import {
 } from '../config.js'
 import { parseTranslationText } from '../utils/translationText.js'
 import { htmlToPlainText, sanitizeHighlight } from '../utils/html.js'
+import {
+  buildMp3QuranAudioUrl,
+  buildMp3QuranTimingUrl,
+  mapMp3QuranTimings
+} from '../utils/mp3quran.js'
 import SURAHS from '../data/surahs.js'
 import TRANSLATIONS from '../data/translations.js'
 
@@ -278,6 +283,43 @@ export async function fetchSurahAudio(cdnReciterId, chapterNumber, signal) {
           to: s[2]
         }))
     }))
+  }
+}
+
+// Full-surah audio from mp3quran.net for a reciter with an `mp3quran`
+// { slug, read } entry. The MP3 URL is built locally; only the ayah timings
+// need the API. Retries once: this is a fallback, and the next source should
+// not wait out a full backoff when mp3quran is down.
+export async function fetchMp3QuranAudio(reciter, surahNumber, signal) {
+  const source = reciter?.mp3quran
+  const audioUrl = buildMp3QuranAudioUrl(source, surahNumber)
+  const timingUrl = buildMp3QuranTimingUrl(source, surahNumber)
+  if (!audioUrl || !timingUrl) {
+    throw new ApiError('invalid', 'No mp3quran source for this reciter')
+  }
+  if (!isAllowedAudioUrl(audioUrl)) {
+    throw new ApiError('invalid', 'Audio URL host is not allowlisted')
+  }
+  let data
+  try {
+    data = await fetchJsonDeduped(timingUrl, signal, { retries: 1 })
+  } catch (err) {
+    // A body that is not JSON (the API sometimes prepends PHP warnings) is a
+    // bad response, not a network failure.
+    if (err instanceof SyntaxError) {
+      throw new ApiError('invalid', 'Invalid mp3quran timing response')
+    }
+    throw err
+  }
+  const ayahCount = SURAHS[surahNumber - 1]?.numberOfAyahs
+  const verseTimings = mapMp3QuranTimings(data, surahNumber, ayahCount)
+  if (!verseTimings) {
+    throw new ApiError('invalid', 'mp3quran timings do not match the surah')
+  }
+  return {
+    audioUrl,
+    duration: verseTimings[verseTimings.length - 1].timestampTo,
+    verseTimings
   }
 }
 

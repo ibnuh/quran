@@ -31,7 +31,8 @@ export const ALLOWED_AUDIO_HOSTS = [
   'download.quranicaudio.com',
   'verses.quran.com',
   'cdn.islamic.network',
-  'everyayah.com'
+  'everyayah.com',
+  'cdn.mp3quran.net'
 ]
 
 // -- Networking --
