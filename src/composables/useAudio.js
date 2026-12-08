@@ -42,6 +42,34 @@ export function useAudio() {
   let muteUntilSeek = false
   const MUTE_SEEK_THRESHOLD_MS = 250
   const LOAD_TIMEOUT_MS = 20000
+  // Called as cb(url, { reason, wantsPlayback }) when the current source cannot
+  // be played (stall, decode or network error). wantsPlayback is false when the
+  // source was only being preloaded. Returns true when the caller switched to
+  // another source; playAt then stops retrying the dead URL.
+  let sourceFailedHandler = null
+  // URL most recently handed to load(), and how many playAt() calls are running.
+  let currentSourceUrl = null
+  let playAtDepth = 0
+
+  function onSourceFailed(cb) {
+    sourceFailedHandler = cb
+  }
+
+  function trySourceFallback(url, reason, wantsPlayback = true) {
+    if (!sourceFailedHandler || !url) {
+      return false
+    }
+    try {
+      const switched = Boolean(sourceFailedHandler(url, { reason, wantsPlayback }))
+      if (switched) {
+        dbg('source fallback', { reason, url: url.slice(-60) })
+      }
+      return switched
+    } catch (e) {
+      dbg('source fallback handler threw', e && (e.message || e))
+      return false
+    }
+  }
 
   function nextPlayIntent() {
     playIntentId += 1
@@ -181,6 +209,7 @@ export function useAudio() {
         return
       }
       dbg('load timeout')
+      const wantsPlayback = playAtDepth > 0 || isPlaying.value
       markPlayFailed('timeout')
       isLoading.value = false
       isSeeking.value = false
@@ -191,6 +220,7 @@ export function useAudio() {
         // ignore
       }
       isPlaying.value = false
+      trySourceFallback(currentSourceUrl, 'timeout', wantsPlayback)
     }, LOAD_TIMEOUT_MS)
   }
 
@@ -440,17 +470,22 @@ export function useAudio() {
       if (el !== audio) {
         return
       }
+      const wasPlaying = isPlaying.value
       isPlaying.value = false
       isLoading.value = false
       clearSeekState()
       clearLoadTimeout()
       const mediaErr = el.error
-      markPlayFailed(
-        mediaErr
-          ? `media-${mediaErr.code}${mediaErr.message ? `:${mediaErr.message}` : ''}`
-          : 'error'
-      )
+      const reason = mediaErr
+        ? `media-${mediaErr.code}${mediaErr.message ? `:${mediaErr.message}` : ''}`
+        : 'error'
+      markPlayFailed(reason)
       snapshot('error event')
+      // playAt() runs its own recovery; only fall back here for errors that hit
+      // after playback started (for example the network dropping mid-surah).
+      if (playAtDepth === 0) {
+        trySourceFallback(currentSourceUrl, reason, wasPlaying)
+      }
     })
   }
 
@@ -529,6 +564,7 @@ export function useAudio() {
     // Preserve a pending seek across reloads of the same logical source only when
     // the caller has already set pendingSeekMs for this play.
     dbg('load', url.slice(-60))
+    currentSourceUrl = url
     isLoading.value = true
     armLoadTimeout()
     revokeBlobUrl()
@@ -659,6 +695,15 @@ export function useAudio() {
    * (PIPELINE_ERROR_READ). Recovery: recreate + blob/network reload of the source.
    */
   async function playAt(url, startMs = null) {
+    playAtDepth += 1
+    try {
+      return await playAtInner(url, startMs)
+    } finally {
+      playAtDepth -= 1
+    }
+  }
+
+  async function playAtInner(url, startMs = null) {
     const intent = nextPlayIntent()
     const requestedStartMs =
       startMs != null && Number.isFinite(startMs) && startMs >= 0 ? startMs : activeSeekTargetMs
@@ -742,6 +787,15 @@ export function useAudio() {
       if (!audio.error && !audio.paused) {
         return true
       }
+    }
+
+    // Two attempts on this URL failed. Prefer another source over downloading
+    // the whole file (100+ MB for a long surah) into a blob.
+    // Only for a real media error: a play() rejection without one is usually an
+    // autoplay block, and the source itself is fine. Stalls reach the fallback
+    // through the load timeout instead.
+    if (audio.error && trySourceFallback(url, `media-${audio.error.code}`)) {
+      return false
     }
 
     // Last resort: bypass broken SW audio cache via blob / cache-bust.
@@ -906,6 +960,7 @@ export function useAudio() {
     volume,
     playFailed,
     lastError,
+    onSourceFailed,
     setExpectedDuration,
     load,
     loadAndPlay,

@@ -756,3 +756,44 @@ describe('canPlayAudio', () => {
     expect(store.canPlayAudio).toBe(true)
   })
 })
+
+describe('everyayah fallback audio', () => {
+  function loaded(store, overrides = {}) {
+    store.currentReciter = 'sudais'
+    store.currentSurahNum = 2
+    store.verses = Array.from({ length: 286 }, (_, i) => ({ number: i + 1 }))
+    store.playbackMode = 'full'
+    store.audioUrl = 'https://download.quranicaudio.com/qdc/abdurrahmaan_as_sudais/murattal/2.mp3'
+    store.verseTimings = [{ timestampFrom: 0, timestampTo: 1000 }]
+    store.audioDurationMs = 1000
+    Object.assign(store, overrides)
+    return store
+  }
+
+  it('switches full-surah audio to everyayah per-verse URLs once', () => {
+    const store = loaded(usePlayerStore())
+    expect(store.useEveryAyahAudio()).toBe(true)
+    expect(store.playbackMode).toBe('verse')
+    expect(store.audioUrl).toBeNull()
+    expect(store.verseTimings).toEqual([])
+    expect(store.audioUrls).toHaveLength(286)
+    expect(store.audioUrls[0]).toBe(
+      'https://everyayah.com/data/Abdurrahmaan_As-Sudais_192kbps/002001.mp3'
+    )
+    expect(store.canPlayAudio).toBe(true)
+    expect(store.useEveryAyahAudio()).toBe(false)
+  })
+
+  it('returns false for a reciter without an everyayah folder', () => {
+    const store = loaded(usePlayerStore(), { currentReciter: 'minshawi-kids' })
+    expect(store.useEveryAyahAudio()).toBe(false)
+    expect(store.playbackMode).toBe('full')
+  })
+
+  it('does not count as a switch when everyayah is already the source', () => {
+    const store = loaded(usePlayerStore())
+    store.playbackMode = 'verse'
+    store.audioUrls = store.everyAyahUrls()
+    expect(store.useEveryAyahAudio()).toBe(false)
+  })
+})
