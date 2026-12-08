@@ -26,7 +26,8 @@ export const QURANCOM_API = 'https://api.quran.com/api/v4'
 export const ALLOWED_AUDIO_HOSTS = [
   'download.quranicaudio.com',
   'verses.quran.com',
-  'cdn.islamic.network'
+  'cdn.islamic.network',
+  'everyayah.com'
 ]
 
 // -- Networking --
