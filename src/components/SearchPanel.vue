@@ -5,6 +5,8 @@ import { useFocusTrap } from '../composables/useFocusTrap.js'
 import { normalizeArabicForSearch } from '../utils/arabicText.js'
 import { matchesLatinSearch } from '../utils/latinText.js'
 import { parseAyahReference } from '../utils/ayahReference.js'
+import { searchLanguageFor } from '../services/api.js'
+import { useQuranSearch } from '../composables/useQuranSearch.js'
 import SURAHS from '../data/surahs.js'
 
 const store = usePlayerStore()
@@ -101,13 +103,40 @@ const matchedVerses = computed(() => {
   return results
 })
 
+// Whole-Quran results (quran.com search). Debounced and abortable; ayah
+// references jump directly instead.
+const {
+  results: quranResults,
+  status: quranStatus,
+  hasMore: quranHasMore,
+  loadMore: loadMoreQuran,
+  retry: retryQuran
+} = useQuranSearch(query, {
+  language: () => searchLanguageFor(store.currentTranslation),
+  enabled: () => !ayahReference.value
+})
+
+const quranSearchSettled = computed(
+  () => quranStatus.value === 'idle' || quranStatus.value === 'done'
+)
+
+const showQuranSection = computed(
+  () => quranResults.value.length > 0 || (quranStatus.value !== 'idle' && !quranSearchSettled.value)
+)
+
 const showEmptyResults = computed(
   () =>
     !!normalized.value &&
     !ayahReference.value &&
     !matchedSurahs.value.length &&
-    !matchedVerses.value.length
+    !matchedVerses.value.length &&
+    !quranResults.value.length &&
+    quranSearchSettled.value
 )
+
+function surahNameOf(num) {
+  return SURAHS[num - 1]?.englishName || ''
+}
 
 function pickSurah(num) {
   emit('select-surah', num)
@@ -116,6 +145,11 @@ function pickSurah(num) {
 
 function pickVerse(index) {
   emit('select-verse', index)
+  emit('close')
+}
+
+function pickQuranResult(result) {
+  emit('select-ayah', { surah: result.surah, ayah: result.ayah })
   emit('close')
 }
 
@@ -346,6 +380,84 @@ function clearQuery() {
               }}</span>
             </button>
           </div>
+
+          <div v-if="showQuranSection" data-testid="quran-search-results">
+            <p
+              class="px-4 pt-3 pb-1 text-[0.7rem] font-semibold text-muted uppercase tracking-wide"
+            >
+              {{ $t('panels.wholeQuran') }}
+            </p>
+            <button
+              v-for="r in quranResults"
+              :key="'q-' + r.verseKey"
+              type="button"
+              class="search-row w-full flex items-start gap-3 px-4 py-2.5 text-start cursor-pointer transition-colors"
+              @click="pickQuranResult(r)"
+            >
+              <span
+                class="shrink-0 mt-0.5 min-w-7 h-7 px-1.5 rounded-full bg-accent/10 text-accent text-[0.65rem] font-bold flex items-center justify-center"
+                dir="ltr"
+                >{{ r.verseKey }}</span
+              >
+              <span class="min-w-0 flex-1">
+                <span class="block text-xs text-muted truncate">{{
+                  $t('panels.ayahOf', { surah: surahNameOf(r.surah), verse: r.ayah })
+                }}</span>
+                <span
+                  v-if="r.translationHtml"
+                  class="search-hit block text-sm text-body line-clamp-2 text-start"
+                  dir="auto"
+                  v-html="r.translationHtml"
+                ></span>
+                <span
+                  v-else
+                  class="search-hit block text-base text-body font-arabic line-clamp-2"
+                  dir="rtl"
+                  lang="ar"
+                  v-html="r.arabicHtml"
+                ></span>
+              </span>
+            </button>
+
+            <p
+              v-if="quranStatus === 'loading' || quranStatus === 'loading-more'"
+              class="px-4 py-3 text-xs text-muted"
+              role="status"
+            >
+              {{ $t('panels.searchingQuran') }}
+            </p>
+            <div
+              v-else-if="quranStatus === 'error'"
+              class="px-4 py-3 flex items-center gap-3"
+              role="alert"
+            >
+              <p class="flex-1 text-xs text-muted leading-snug">
+                {{ $t('panels.quranSearchError') }}
+              </p>
+              <button
+                type="button"
+                class="shrink-0 px-3 py-1.5 rounded-full text-xs font-medium bg-primary/10 text-primary cursor-pointer"
+                @click="retryQuran"
+              >
+                {{ $t('panels.retrySearch') }}
+              </button>
+            </div>
+            <p
+              v-else-if="quranStatus === 'offline'"
+              class="px-4 py-3 text-xs text-muted"
+              role="status"
+            >
+              {{ $t('panels.quranSearchOffline') }}
+            </p>
+            <button
+              v-else-if="quranHasMore"
+              type="button"
+              class="w-full px-4 py-3 text-xs font-medium text-primary text-center cursor-pointer search-row"
+              @click="loadMoreQuran"
+            >
+              {{ $t('panels.loadMore') }}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -355,6 +467,12 @@ function clearQuery() {
 <style scoped>
 .search-row:hover {
   background: var(--color-surface);
+}
+
+.search-hit :deep(em) {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--color-primary);
 }
 
 .search-enter-active {
