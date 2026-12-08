@@ -33,6 +33,8 @@ import {
   TOTAL_SURAHS,
   SAVE_PREFS_DEBOUNCE,
   SPEEDS,
+  MAX_REPEAT_COUNT,
+  REPEAT_GAP_OPTIONS,
   AUDIO_RUNTIME_CACHE_NAMES,
   getResponsiveDefaults,
   isAllowedAudioUrl,
@@ -55,6 +57,25 @@ const HIGHLIGHT_STYLES = new Set(['glow', 'background', 'underline', 'minimal', 
 const MIN_PLAYBACK_SPEED = Math.min(...SPEEDS)
 const MAX_PLAYBACK_SPEED = Math.max(...SPEEDS)
 const REPEAT_MODES = new Set(['none', 'verse', 'surah'])
+
+function isRepeatCount(n) {
+  return Number.isInteger(n) && n >= 0 && n <= MAX_REPEAT_COUNT
+}
+
+// A saved A-B range is only meaningful for the surah it was set in.
+function isValidAbRepeat(ab, surahNum) {
+  const surah = SURAHS.find(s => s.number === surahNum)
+  return (
+    !!surah &&
+    !!ab &&
+    ab.surah === surahNum &&
+    Number.isInteger(ab.start) &&
+    Number.isInteger(ab.end) &&
+    ab.start >= 0 &&
+    ab.start <= ab.end &&
+    ab.end < surah.numberOfAyahs
+  )
+}
 const TRANSLATION_IDS = new Set(TRANSLATIONS.map(t => t.identifier))
 const TAFSIR_IDS = new Set(TAFSIRS.map(t => t.id))
 
@@ -220,6 +241,18 @@ function normalizePrefs(prefs) {
   }
   if (out.repeatMode && !REPEAT_MODES.has(out.repeatMode)) {
     out.repeatMode = undefined
+  }
+  if (out.verseRepeatCount !== undefined && !isRepeatCount(out.verseRepeatCount)) {
+    out.verseRepeatCount = undefined
+  }
+  if (out.rangeRepeatCount !== undefined && !isRepeatCount(out.rangeRepeatCount)) {
+    out.rangeRepeatCount = undefined
+  }
+  if (out.repeatGap !== undefined && !REPEAT_GAP_OPTIONS.includes(out.repeatGap)) {
+    out.repeatGap = undefined
+  }
+  if (out.abRepeat !== undefined && !isValidAbRepeat(out.abRepeat, out.surah)) {
+    out.abRepeat = undefined
   }
   if (out.highlightStyle && !HIGHLIGHT_STYLES.has(out.highlightStyle)) {
     out.highlightStyle = undefined
@@ -499,6 +532,11 @@ export const usePlayerStore = defineStore('player', {
     qcfVerses: [],
     repeatMode: 'none', // 'none' | 'verse' | 'surah'
     abRepeat: null, // { start: verseIndex, end: verseIndex } for A-B memorization loop
+    // Memorization: total plays per verse / per A-B pass (0 = forever), and
+    // seconds of silence between repeats.
+    verseRepeatCount: 0,
+    rangeRepeatCount: 0,
+    repeatGap: 0,
     playbackSpeed: 1,
     volume: 1,
     animations: true,
@@ -1219,15 +1257,32 @@ export const usePlayerStore = defineStore('player', {
       this.savePreferences()
     },
 
+    setVerseRepeatCount(count) {
+      this.verseRepeatCount = isRepeatCount(count) ? count : 0
+      this.savePreferences()
+    },
+
+    setRangeRepeatCount(count) {
+      this.rangeRepeatCount = isRepeatCount(count) ? count : 0
+      this.savePreferences()
+    },
+
+    setRepeatGap(seconds) {
+      this.repeatGap = REPEAT_GAP_OPTIONS.includes(seconds) ? seconds : 0
+      this.savePreferences()
+    },
+
     // A-B repeat (memorization): loop a verse range. start/end are verse indices.
     setAbRepeat(start, end) {
       const lo = Math.min(start, end)
       const hi = Math.max(start, end)
       this.abRepeat = { start: lo, end: hi }
+      this.savePreferences()
     },
 
     clearAbRepeat() {
       this.abRepeat = null
+      this.savePreferences()
     },
 
     async setSurah(num) {
@@ -1477,6 +1532,10 @@ export const usePlayerStore = defineStore('player', {
             tajweed: this.tajweed,
             mushafMode: this.mushafMode,
             repeatMode: this.repeatMode,
+            verseRepeatCount: this.verseRepeatCount,
+            rangeRepeatCount: this.rangeRepeatCount,
+            repeatGap: this.repeatGap,
+            abRepeat: this.abRepeat ? { surah: this.currentSurahNum, ...this.abRepeat } : null,
             playbackSpeed: this.playbackSpeed,
             volume: this.volume,
             animations: this.animations,
@@ -1591,6 +1650,18 @@ export const usePlayerStore = defineStore('player', {
         }
         if (prefs.repeatMode && REPEAT_MODES.has(prefs.repeatMode)) {
           this.repeatMode = prefs.repeatMode
+        }
+        if (prefs.verseRepeatCount !== undefined) {
+          this.verseRepeatCount = prefs.verseRepeatCount
+        }
+        if (prefs.rangeRepeatCount !== undefined) {
+          this.rangeRepeatCount = prefs.rangeRepeatCount
+        }
+        if (prefs.repeatGap !== undefined) {
+          this.repeatGap = prefs.repeatGap
+        }
+        if (prefs.abRepeat) {
+          this.abRepeat = { start: prefs.abRepeat.start, end: prefs.abRepeat.end }
         }
         if (prefs.playbackSpeed) {
           this.playbackSpeed = prefs.playbackSpeed

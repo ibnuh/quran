@@ -81,8 +81,15 @@ const statusBarFill = computed(() => {
   return activeThemeColors.value.primary
 })
 
+// -- Sleep timer --
+// Timed pauses fade the volume out first; "end of verse/surah" is handled by
+// playback, which pauses at that boundary.
+const sleepTimer = useSleepTimer(() => playback.pause(), {
+  onFade: gain => audio.setFadeGain(gain)
+})
+
 // -- Playback orchestration --
-const playback = usePlayback(store, audio)
+const playback = usePlayback(store, audio, { sleepTimer })
 const {
   togglePlay,
   handlePrevVerse,
@@ -101,7 +108,7 @@ const {
 // Layout is independent of Read/Listen: continuous list vs centered single verse.
 const useReadingLayout = computed(() => store.readingMode)
 
-useWordHighlight(store, audio, announce)
+useWordHighlight(store, audio, announce, { isRangeActive: playback.isRangeActive })
 useWakeLock(audio.isPlaying)
 const mediaSession = useMediaSession(
   store,
@@ -112,8 +119,8 @@ const mediaSession = useMediaSession(
       }
     },
     pause: () => {
-      if (audio.isPlaying.value) {
-        audio.pause()
+      if (audio.isPlaying.value || playback.isRepeatGapPending()) {
+        playback.pause()
       }
     },
     togglePlay,
@@ -220,9 +227,6 @@ const deepLink = useDeepLink(applyDeepLink)
 // has settled, so copying the URL always shares the verse being read.
 const urlSyncEnabled = ref(false)
 useUrlSync(store, urlSyncEnabled)
-
-// -- Sleep timer --
-const sleepTimer = useSleepTimer(() => audio.pause())
 
 // -- Swipe gestures --
 // Swipes follow the visual reading direction (like the mirrored seek bar and
@@ -481,6 +485,7 @@ watch(
         :duration-ms="audio.duration.value"
         :sleep-minutes="sleepTimer.activeMinutes.value"
         :sleep-remaining-ms="sleepTimer.remainingMs.value"
+        :sleep-end-of="sleepTimer.endOf.value || ''"
         :compact="store.readMode"
         @toggle-play="togglePlay"
         @prev-verse="handlePrevVerse"

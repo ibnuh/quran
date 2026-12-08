@@ -2,7 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { stripBismillahFromVerse } from './api.js'
 
 // Re-import after each mock setup is not needed; exercise via public fetch helpers.
-import { fetchSurahText } from './api.js'
+import {
+  fetchSurahText,
+  ApiError,
+  mapQuranComSearch,
+  searchLanguageFor,
+  searchQuran
+} from './api.js'
 import { MAX_RETRIES, RETRY_DELAY, FETCH_TIMEOUT } from '../config.js'
 
 describe('stripBismillahFromVerse', () => {
@@ -140,5 +146,128 @@ describe('fetchWithRetry per-attempt timeout (via fetchSurahText)', () => {
 
     await vi.runAllTimersAsync()
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('whole-Quran search', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const row = (verseKey, extra = {}) => ({
+    verse_key: verseKey,
+    text: 'قَالَ رَبِّ',
+    highlighted: null,
+    translations: [{ text: 'Have <em>mercy</em> on me', name: 'Pickthall' }],
+    ...extra
+  })
+
+  describe('searchLanguageFor', () => {
+    it('uses the translation language', () => {
+      expect(searchLanguageFor('en.sahih')).toBe('en')
+      expect(searchLanguageFor('ur.jalandhry')).toBe('ur')
+    })
+
+    it('falls back to en for unknown ids and Arabic editions', () => {
+      expect(searchLanguageFor('nope.nope')).toBe('en')
+      expect(searchLanguageFor(undefined)).toBe('en')
+      expect(searchLanguageFor('ar.muyassar')).toBe('en')
+    })
+  })
+
+  describe('mapQuranComSearch', () => {
+    it('maps verse keys, translation and paging', () => {
+      const out = mapQuranComSearch({
+        search: { current_page: 2, total_pages: 5, results: [row('2:255')] }
+      })
+      expect(out.page).toBe(2)
+      expect(out.totalPages).toBe(5)
+      expect(out.results).toEqual([
+        {
+          verseKey: '2:255',
+          surah: 2,
+          ayah: 255,
+          arabicHtml: 'قَالَ رَبِّ',
+          translationHtml: 'Have <em>mercy</em> on me',
+          translationName: 'Pickthall'
+        }
+      ])
+    })
+
+    it('uses the highlighted Arabic text when there is no translation hit', () => {
+      const out = mapQuranComSearch({
+        search: {
+          current_page: 1,
+          total_pages: 1,
+          results: [row('3:107', { highlighted: 'فَفِى <em>رَحْمَةِ</em>', translations: [] })]
+        }
+      })
+      expect(out.results[0].translationHtml).toBe('')
+      expect(out.results[0].arabicHtml).toBe('فَفِى <em>رَحْمَةِ</em>')
+    })
+
+    it('sanitizes highlight markup from the remote API', () => {
+      const out = mapQuranComSearch({
+        search: {
+          results: [
+            row('1:1', {
+              highlighted: '<img src=x onerror="alert(1)"><em>بِسْمِ</em>',
+              translations: [
+                { text: '<script>alert(1)</script>In the <em onclick="x()">name</em>' }
+              ]
+            })
+          ]
+        }
+      })
+      expect(out.results[0].arabicHtml).toBe('<em>بِسْمِ</em>')
+      expect(out.results[0].translationHtml).toBe('In the <em>name</em>')
+    })
+
+    it('drops malformed and out-of-range verse keys', () => {
+      const out = mapQuranComSearch({
+        search: {
+          results: [row('1:8'), row('115:1'), row('0:1'), row('abc'), row(null), row('112:4')]
+        }
+      })
+      expect(out.results.map(r => r.verseKey)).toEqual(['112:4'])
+    })
+
+    it('throws an invalid ApiError on an unexpected shape', () => {
+      expect(() => mapQuranComSearch({})).toThrow(ApiError)
+      expect(() => mapQuranComSearch(null)).toThrow(/Invalid search response/)
+    })
+  })
+
+  describe('searchQuran', () => {
+    const okJson = body => ({ ok: true, status: 200, json: async () => body })
+
+    it('builds an encoded quran.com search URL', async () => {
+      const fetchMock = vi.fn(async () =>
+        okJson({ search: { current_page: 3, total_pages: 4, results: [row('2:255')] } })
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const out = await searchQuran('  رحمة & mercy ', { page: 3, language: 'fr' })
+      const url = fetchMock.mock.calls[0][0]
+      expect(url).toBe(
+        `https://api.quran.com/api/v4/search?q=${encodeURIComponent('رحمة & mercy')}&size=20&page=3&language=fr`
+      )
+      expect(out.results).toHaveLength(1)
+    })
+
+    it('does not hit the network for a blank query', async () => {
+      const fetchMock = vi.fn()
+      vi.stubGlobal('fetch', fetchMock)
+      expect(await searchQuran('   ')).toEqual({ results: [], page: 1, totalPages: 0 })
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it('retries in English when a language answers 204, then treats 204 as empty', async () => {
+      const fetchMock = vi.fn(async () => ({ ok: true, status: 204, json: async () => null }))
+      vi.stubGlobal('fetch', fetchMock)
+      const out = await searchQuran('mercy', { language: 'xx' })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(fetchMock.mock.calls[1][0]).toMatch(/language=en$/)
+      expect(out).toEqual({ results: [], page: 1, totalPages: 0 })
+    })
   })
 })

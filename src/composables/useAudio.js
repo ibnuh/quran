@@ -40,6 +40,8 @@ export function useAudio() {
   let playIntentId = 0
   // Temporarily mute while a mid-file seek is pending so t=0 never audibly flashes.
   let muteUntilSeek = false
+  // Sleep-timer fade multiplier applied on top of the user volume.
+  let fadeGain = 1
   const MUTE_SEEK_THRESHOLD_MS = 250
   const LOAD_TIMEOUT_MS = 20000
   // Called as cb(url, { reason, wantsPlayback }) when the current source cannot
@@ -235,7 +237,7 @@ export function useAudio() {
   // iOS Safari ignores the HTMLMediaElement volume setter, so the seek window
   // must ride on muted. volume stays reserved for the user setting.
   function applyElementVolume() {
-    audio.volume = volume.value
+    audio.volume = volume.value * fadeGain
     audio.muted = muteUntilSeek
   }
 
@@ -921,6 +923,18 @@ export function useAudio() {
     applyElementVolume()
   }
 
+  // Temporary multiplier on the user volume (sleep timer fade-out). Kept apart
+  // from volume so the persisted setting and the slider never move. iOS Safari
+  // ignores element volume, so there the fade is silent and the pause abrupt.
+  function setFadeGain(gain) {
+    const g = Number.isFinite(gain) ? Math.max(0, Math.min(1, gain)) : 1
+    if (g === fadeGain) {
+      return
+    }
+    fadeGain = g
+    applyElementVolume()
+  }
+
   function dismissPlayFailed() {
     clearPlayFailed()
   }
@@ -971,6 +985,7 @@ export function useAudio() {
     seekTo,
     seek,
     isVerseSeekActive,
+    setFadeGain,
     isHealthy,
     hasMediaError,
     setPlaybackRate,

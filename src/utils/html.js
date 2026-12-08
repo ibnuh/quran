@@ -64,6 +64,22 @@ export function sanitizeHtml(html) {
   return DOMPurify.sanitize(String(html), PURIFY_CONFIG)
 }
 
+// Search highlights from a remote API: keep only <em> match markers. Footnote
+// markers (<sup>) are dropped with their digits so they do not read as text.
+const HIGHLIGHT_CONFIG = {
+  ALLOWED_TAGS: ['em'],
+  ALLOWED_ATTR: [],
+  ALLOW_DATA_ATTR: false,
+  ADD_FORBID_CONTENTS: ['sup']
+}
+
+export function sanitizeHighlight(html) {
+  if (!html) {
+    return ''
+  }
+  return DOMPurify.sanitize(String(html), HIGHLIGHT_CONFIG)
+}
+
 const ENTITY_MAP = {
   '&amp;': '&',
   '&lt;': '<',
