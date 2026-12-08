@@ -277,6 +277,15 @@ function updateHeaderHeight() {
 // -- Online/offline detection --
 function onOnline() {
   isOnline.value = true
+  // Audio that failed while offline is worth another try now.
+  if (
+    store.audioUnavailable &&
+    store.audioErrorKind !== 'unavailable' &&
+    !store.isLoading &&
+    !store.audioLoading
+  ) {
+    void store.reloadSurah()
+  }
 }
 function onOffline() {
   isOnline.value = false

@@ -72,6 +72,8 @@ export default {
     clear: 'مسح',
     sleepTimer: 'مؤقت النوم',
     audioUnavailable: 'الصوت غير متوفر لهذه السورة',
+    retryAudio: 'إعادة المحاولة',
+    retryAudioAria: 'إعادة تحميل الصوت',
     playFailed: 'فشل التشغيل. تحقق من اتصالك وحاول مرة أخرى.',
     retryPlay: 'إعادة المحاولة',
     dismissPlayFailed: 'تجاهل',

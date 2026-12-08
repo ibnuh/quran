@@ -204,13 +204,22 @@ function clearRepeat() {
     class="px-4 sm:px-12 pb-1 pt-3 landscape-compact:pb-2 landscape-compact:pt-1 landscape-compact:px-4 max-w-5xl mx-auto w-full pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]"
     :class="{ 'pt-2 pb-2': compact }"
   >
-    <p
+    <div
       v-if="showAudioUnavailable"
-      class="audio-unavailable text-center text-[0.7rem] sm:text-xs mb-2 landscape-compact:mb-1 leading-snug px-3 py-1.5 rounded-lg"
+      class="audio-unavailable text-center text-[0.7rem] sm:text-xs mb-2 landscape-compact:mb-1 leading-snug px-3 py-1.5 rounded-lg flex items-center justify-center gap-2 flex-wrap"
       role="status"
     >
-      {{ $t('controls.audioUnavailable') }}
-    </p>
+      <span>{{ $t('controls.audioUnavailable') }}</span>
+      <button
+        v-if="store.audioErrorKind !== 'unavailable'"
+        type="button"
+        class="text-primary font-medium underline-offset-2 hover:underline cursor-pointer"
+        :aria-label="$t('controls.retryAudioAria')"
+        @click="store.reloadSurah()"
+      >
+        {{ $t('controls.retryAudio') }}
+      </button>
+    </div>
 
     <div
       v-else-if="playFailed && !isPlaying"

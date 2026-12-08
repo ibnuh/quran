@@ -8,7 +8,9 @@ import {
   fetchSurahQcf,
   fetchTranslations,
   getCachedSurah,
-  cacheSurah
+  cacheSurah,
+  forgetCachedSurah,
+  ApiError
 } from '../services/api.js'
 import { parseTajweed } from '../utils/arabicText.js'
 import { buildEveryAyahUrls } from '../utils/everyAyah.js'
@@ -353,6 +355,15 @@ async function fetchAudioResult(reciter, surahNum, signal) {
   return { result: null, error }
 }
 
+// Network failures and server errors may clear up; a 404, a malformed
+// response, or a reciter without a source will not.
+function isTransientAudioError(err) {
+  if (err instanceof ApiError) {
+    return err.kind === 'network' || err.kind === 'http'
+  }
+  return err?.name === 'TypeError'
+}
+
 // Apply a fetchAudioResult result to the store; anything not playable and
 // allowlisted marks audio unavailable.
 function applyAudioResult(store, audioResult) {
@@ -476,6 +487,9 @@ export const usePlayerStore = defineStore('player', {
     readMode: false,
     // Soft audio failure: text loaded but playback is unavailable for this surah/reciter.
     audioUnavailable: false,
+    // Why the last audio load failed: 'network' (worth retrying), 'unavailable'
+    // (no source for this surah/reciter), or null.
+    audioErrorKind: null,
     // Tajweed coloring (quran.com annotated text); loaded on demand per surah.
     tajweed: false,
     tajweedVerses: [],
@@ -608,6 +622,7 @@ export const usePlayerStore = defineStore('player', {
       this.error = null
       this.errorKind = null
       this.audioUnavailable = false
+      this.audioErrorKind = null
       this.usingFallbackAudio = false
       this.audioDurationMs = 0
       // Tajweed text, QCF glyphs, and extra translations are surah-specific; reload.
@@ -758,18 +773,27 @@ export const usePlayerStore = defineStore('player', {
 
     // Second half of loadSurah: apply the audio once it resolves.
     async finishAudioLoad(audioSettled, textData, signal) {
-      const { result: audioResult } = await audioSettled
+      const { result: audioResult, error: audioError } = await audioSettled
       if (signal.aborted) {
         return
       }
       this.audioLoading = false
       applyAudioResult(this, audioResult)
+      const transientFailure = !audioResult && isTransientAudioError(audioError)
+      if (this.audioUnavailable) {
+        this.audioErrorKind = transientFailure ? 'network' : 'unavailable'
+      }
 
       // Both APIs failed (or the reciter has neither): use everyayah directly.
       if (this.audioUnavailable) {
         this.useEveryAyahAudio()
       }
 
+      // A network failure must not stick for the session: leave it uncached so
+      // the next load (Retry, coming back online, re-entry) asks again.
+      if (transientFailure) {
+        return
+      }
       // Cache the result (including text-only loads so re-entry stays instant).
       cacheSurah(this.currentSurahNum, this.currentTranslation, this.currentReciter, {
         verses: textData.verses,
@@ -780,6 +804,13 @@ export const usePlayerStore = defineStore('player', {
         verseTimings: this.verseTimings,
         audioUrls: this.audioUrls
       })
+    },
+
+    // Reload the current surah, bypassing the in-memory cache, e.g. to retry
+    // audio that failed to load. Keeps the reading position.
+    reloadSurah() {
+      forgetCachedSurah(this.currentSurahNum, this.currentTranslation, this.currentReciter)
+      return this.loadSurah()
     },
 
     // Preload next surah data into cache (no UI state change)
