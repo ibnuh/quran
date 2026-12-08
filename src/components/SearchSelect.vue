@@ -147,7 +147,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
     @click="open"
   >
     <span class="min-w-0 flex-1 flex items-center gap-1.5 truncate">
-      <span class="truncate" :class="{ 'opacity-60': !selectedOption }">{{ selectedLabel }}</span>
+      <span class="truncate" :class="{ 'opacity-75': !selectedOption }">{{ selectedLabel }}</span>
       <span v-if="selectedBadge" class="ss-badge shrink-0" :title="selectedBadge">{{
         selectedBadge
       }}</span>
