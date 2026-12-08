@@ -9,18 +9,21 @@ on:
 jobs:
   test:
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    # Playwright 1.59 cannot install browsers on ubuntu 26.04 (now ubuntu-latest).
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
         with:
-          node-version: lts/*
+          # Playwright 1.59's browser install hangs while unpacking on Node 26.
+          node-version: 24
 
       - name: Install dependencies
         run: npm ci
 
       - name: Install Playwright browsers
+        timeout-minutes: 10
         run: npx playwright install --with-deps chromium
 
       - name: Run Playwright tests

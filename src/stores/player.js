@@ -11,6 +11,7 @@ import {
   cacheSurah
 } from '../services/api.js'
 import { parseTajweed } from '../utils/arabicText.js'
+import { buildEveryAyahUrls } from '../utils/everyAyah.js'
 import { resolveTranslationSource } from '../utils/translationText.js'
 import { ensureQcfPageFont } from '../utils/qcfFonts.js'
 import { setUiLocale, t } from '../i18n/index.js'
@@ -372,8 +373,11 @@ export const usePlayerStore = defineStore('player', {
     audioUrl: null,
     audioDurationMs: 0,
     verseTimings: [],
-    // Per-verse audio (alquran.cloud fallback)
+    // Per-verse audio (alquran.cloud, or the everyayah.com fallback)
     audioUrls: [],
+    // True once this surah load has switched to the everyayah fallback. The
+    // switch happens at most once per load so two dead sources cannot loop.
+    usingFallbackAudio: false,
     arabicFont: 'amiri-quran',
     arabicFontSize: _responsiveDefaults.arabicFontSize,
     translationFontSize: _responsiveDefaults.translationFontSize,
@@ -479,6 +483,43 @@ export const usePlayerStore = defineStore('player', {
   },
 
   actions: {
+    // everyayah.com per-verse URLs for the loaded surah, or [] when the reciter
+    // has no everyayah folder or the text is not loaded yet.
+    everyAyahUrls() {
+      return sanitizeAudioUrls(
+        buildEveryAyahUrls(
+          this.currentReciterData?.everyAyah,
+          this.currentSurahNum,
+          this.verses.length
+        )
+      )
+    },
+
+    // Switch the loaded surah to everyayah per-verse audio. Returns false when
+    // there is no fallback or this load already uses it. Not persisted: the next
+    // load of the surah tries the primary source again.
+    useEveryAyahAudio() {
+      if (this.usingFallbackAudio) {
+        return false
+      }
+      const urls = this.everyAyahUrls()
+      if (!urls.length) {
+        return false
+      }
+      if (this.playbackMode === 'verse' && this.audioUrls[0] === urls[0]) {
+        return false
+      }
+      this.usingFallbackAudio = true
+      this.playbackMode = 'verse'
+      this.audioUrl = null
+      this.audioDurationMs = 0
+      this.verseTimings = []
+      this.audioUrls = urls
+      this.currentWordIndex = -1
+      this.audioUnavailable = false
+      return true
+    },
+
     async loadSurah() {
       // Abort any in-flight load
       if (loadAbortController) {
@@ -491,6 +532,7 @@ export const usePlayerStore = defineStore('player', {
       this.error = null
       this.errorKind = null
       this.audioUnavailable = false
+      this.usingFallbackAudio = false
       this.audioDurationMs = 0
       // Tajweed text, QCF glyphs, and extra translations are surah-specific; reload.
       this.tajweedVerses = []
@@ -522,6 +564,9 @@ export const usePlayerStore = defineStore('player', {
           this.playbackMode = null
         }
         this.audioUnavailable = !this.playbackMode
+        if (this.audioUnavailable) {
+          this.useEveryAyahAudio()
+        }
         if (this.currentVerseIndex >= this.verses.length) {
           this.currentVerseIndex = 0
         }
@@ -651,6 +696,11 @@ export const usePlayerStore = defineStore('player', {
           this.audioUnavailable = true
           // Keep a soft message available for play attempts; do not block the UI.
           void audioError
+        }
+
+        // Both APIs failed (or the reciter has neither): use everyayah directly.
+        if (this.audioUnavailable) {
+          this.useEveryAyahAudio()
         }
 
         this.errorKind = null

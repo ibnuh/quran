@@ -260,3 +260,80 @@ describe('usePlayback juz navigation', () => {
     expect(store.setJuz).toHaveBeenCalledWith(2)
   })
 })
+
+describe('usePlayback source fallback', () => {
+  let wrapper
+  const fallbackUrls = [
+    'https://fb.test/001001.mp3',
+    'https://fb.test/001002.mp3',
+    'https://fb.test/001003.mp3'
+  ]
+
+  function setup(storeOverrides = {}) {
+    const store = createStoreMock({
+      useEveryAyahAudio: vi.fn(function () {
+        if (this.usingFallbackAudio) {
+          return false
+        }
+        this.usingFallbackAudio = true
+        this.playbackMode = 'verse'
+        this.audioUrl = null
+        this.audioUrls = fallbackUrls
+        return true
+      }),
+      usingFallbackAudio: false,
+      ...storeOverrides
+    })
+    const audio = createAudioMock()
+    let handler = null
+    audio.onSourceFailed = vi.fn(cb => {
+      handler = cb
+    })
+    ;({ wrapper } = mountPlayback(store, audio))
+    return { store, audio, fail: (url, opts) => handler(url, opts) }
+  }
+
+  afterEach(() => {
+    if (wrapper) {
+      wrapper.unmount()
+      wrapper = null
+    }
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+
+  it('switches a failing full-surah source to per-verse audio at the current verse', () => {
+    const { store, audio, fail } = setup({ currentVerseIndex: 1 })
+    expect(fail('https://audio.test/1.mp3', { wantsPlayback: true })).toBe(true)
+    expect(store.playbackMode).toBe('verse')
+    expect(audio.loadAndPlay).toHaveBeenCalledWith(fallbackUrls[1])
+  })
+
+  it('switches without playing when the source was only preloading', () => {
+    const { store, audio, fail } = setup()
+    expect(fail('https://audio.test/1.mp3', { wantsPlayback: false })).toBe(true)
+    expect(store.playbackMode).toBe('verse')
+    expect(audio.loadAndPlay).not.toHaveBeenCalled()
+  })
+
+  it('falls back only once per load, so two dead sources cannot loop', () => {
+    const { store, audio, fail } = setup()
+    expect(fail('https://audio.test/1.mp3')).toBe(true)
+    expect(fail(fallbackUrls[0])).toBe(false)
+    expect(store.useEveryAyahAudio).toHaveBeenCalledTimes(2)
+    expect(audio.loadAndPlay).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores failures of a stale source', () => {
+    const { store, fail } = setup()
+    expect(fail('https://audio.test/other.mp3')).toBe(false)
+    expect(store.useEveryAyahAudio).not.toHaveBeenCalled()
+  })
+
+  it('does not fall back while offline', () => {
+    vi.stubGlobal('navigator', { onLine: false })
+    const { store, fail } = setup()
+    expect(fail('https://audio.test/1.mp3')).toBe(false)
+    expect(store.useEveryAyahAudio).not.toHaveBeenCalled()
+  })
+})

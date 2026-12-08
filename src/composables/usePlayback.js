@@ -57,6 +57,39 @@ export function usePlayback(store, audio) {
     }
   )
 
+  // -- Source fallback --
+  // When the current source stalls or errors, switch this surah to everyayah
+  // per-verse audio (once per load) and carry on from the current verse.
+  if (typeof audio.onSourceFailed === 'function') {
+    audio.onSourceFailed((failedUrl, { wantsPlayback = true } = {}) => {
+      // Offline, every remote source fails the same way.
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return false
+      }
+      if (store.isLoading) {
+        return false
+      }
+      // Ignore failures of a source the user already moved away from.
+      const current =
+        store.playbackMode === 'full' ? store.audioUrl : store.audioUrls[store.currentVerseIndex]
+      if (!current || current !== failedUrl) {
+        return false
+      }
+      if (!store.useEveryAyahAudio()) {
+        return false
+      }
+      clearPreload()
+      if (store.currentVerseIndex >= store.audioUrls.length) {
+        store.currentVerseIndex = 0
+      }
+      if (wantsPlayback) {
+        void audio.loadAndPlay(store.audioUrls[store.currentVerseIndex])
+        preloadAhead()
+      }
+      return true
+    })
+  }
+
   function hasPlayableAudio() {
     return store.canPlayAudio
   }

@@ -122,8 +122,9 @@ export default defineConfig({
             }
           },
           {
-            // Per-verse MP3s (alquran.cloud fallback via islamic.network CDN).
-            urlPattern: /^https:\/\/cdn\.islamic\.network\/quran\/audio\/.*/i,
+            // Per-verse MP3s (alquran.cloud via islamic.network, and everyayah fallback).
+            urlPattern:
+              /^https:\/\/(cdn\.islamic\.network\/quran\/audio|everyayah\.com\/data)\/.*/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'quran-verse-audio-files',
