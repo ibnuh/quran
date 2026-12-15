@@ -1,4 +1,10 @@
-import { fetchSurahAudio, fetchMp3QuranAudio, fetchVerseAudio, ApiError } from './api.js'
+import {
+  fetchSurahAudio,
+  fetchMp3QuranAudio,
+  fetchVerseAudio,
+  ApiError,
+  isTransientApiError
+} from './api.js'
 
 // Audio sources in preference order. loadSurah takes the first one whose API
 // answers; at runtime a failing source falls back only to later sources (see
@@ -46,11 +52,11 @@ export function remainingFallbackSources(current, tried = []) {
   )
 }
 
-// Network failures and server errors may clear up; a 404, a malformed
-// response, or a reciter without a source will not.
+// Network failures, timeouts, 408, 429 and 5xx may clear up; a 404 or other
+// 4xx, a malformed response, or a reciter without a source will not.
 export function isTransientAudioError(err) {
   if (err instanceof ApiError) {
-    return err.kind === 'network' || err.kind === 'http'
+    return isTransientApiError(err)
   }
   return err?.name === 'TypeError'
 }

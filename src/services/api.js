@@ -29,11 +29,60 @@ export class ApiError extends Error {
   }
 }
 
+// HTTP statuses that may succeed on a later attempt. Other 4xx (400, 401, 403,
+// 410, ...) never will, so they fail at once and are not retried.
+export const isTransientStatus = status => status === 408 || status === 429 || status >= 500
+
+// Whether a failed request may succeed if asked again: network failures,
+// timeouts and transient HTTP statuses, but not a 404 or a malformed body.
+export function isTransientApiError(err) {
+  return (
+    err.kind === 'network' ||
+    (err.kind === 'http' && (err.status == null || isTransientStatus(err.status)))
+  )
+}
+
+// Longest wait a Retry-After header may impose, so a caller is never stalled.
+const RETRY_AFTER_MAX = 5000
+const RETRY_JITTER = 250
+
+const abortError = () => new DOMException('The operation was aborted.', 'AbortError')
+
+// Retry-After in ms (delta seconds or an HTTP date), or null when absent or
+// unreadable. qurancdn and quran.com do not expose the header to scripts
+// (no Access-Control-Expose-Headers), so there it reads as null.
+function retryAfterMs(res) {
+  const value = res?.headers?.get?.('Retry-After')
+  if (!value) {
+    return null
+  }
+  const ms = /^\s*\d+\s*$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now()
+  return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), RETRY_AFTER_MAX) : null
+}
+
+// Wait between attempts; rejects with AbortError as soon as the caller aborts.
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(abortError())
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+// Retries only transient failures: network errors, the per-attempt timeout,
+// 408, 429 and 5xx. Waits Retry-After (capped) when the server sends one,
+// otherwise exponential backoff with a little jitter.
 async function fetchWithRetry(url, retries = MAX_RETRIES, signal) {
   let lastErr = null
   for (let attempt = 0; attempt <= retries; attempt++) {
     if (signal?.aborted) {
-      throw new DOMException('The operation was aborted.', 'AbortError')
+      throw abortError()
     }
     // Each attempt gets its own deadline: abort the attempt after FETCH_TIMEOUT
     // so a stalled response (captive portal, dead Wi-Fi, hung CDN) fails and can
@@ -42,6 +91,7 @@ async function fetchWithRetry(url, retries = MAX_RETRIES, signal) {
     const attemptController = new AbortController()
     const onCallerAbort = () => attemptController.abort()
     let timedOut = false
+    let wait = null
     const timer = setTimeout(() => {
       timedOut = true
       attemptController.abort()
@@ -53,6 +103,7 @@ async function fetchWithRetry(url, retries = MAX_RETRIES, signal) {
         if (res.status === 404) {
           throw new ApiError('not-found', `Not found (HTTP 404)`, 404)
         }
+        wait = retryAfterMs(res)
         throw new ApiError('http', `HTTP ${res.status}`, res.status)
       }
       return res
@@ -64,20 +115,20 @@ async function fetchWithRetry(url, retries = MAX_RETRIES, signal) {
           throw err
         }
         lastErr = new ApiError('network', `Request timed out after ${FETCH_TIMEOUT}ms`)
-      } else if (err instanceof ApiError && err.kind === 'not-found') {
-        // 404 is not transient; do not retry.
+      } else if (err instanceof ApiError && !isTransientApiError(err)) {
+        // 404 and other 4xx will not succeed on retry.
         throw err
       } else {
         lastErr = err
       }
-      if (attempt === retries) {
-        break
-      }
-      await new Promise(r => setTimeout(r, RETRY_DELAY * Math.pow(2, attempt)))
     } finally {
       clearTimeout(timer)
       signal?.removeEventListener('abort', onCallerAbort)
     }
+    if (attempt === retries) {
+      break
+    }
+    await sleep(wait ?? RETRY_DELAY * Math.pow(2, attempt) + Math.random() * RETRY_JITTER, signal)
   }
   if (lastErr instanceof ApiError) {
     throw lastErr
@@ -107,7 +158,21 @@ async function fetchJsonDeduped(url, signal, { retries = MAX_RETRIES, allowEmpty
       if (allowEmpty && res.status === 204) {
         return null
       }
-      return res.json()
+      let data
+      try {
+        data = await res.json()
+      } catch (err) {
+        // A 200 that is not JSON (captive portal page, broken proxy, PHP
+        // warnings) is a bad response, not a crash or a network failure.
+        if (err instanceof SyntaxError) {
+          throw new ApiError('invalid', 'Response is not valid JSON')
+        }
+        throw err
+      }
+      if (data === null || typeof data !== 'object') {
+        throw new ApiError('invalid', 'Response is not a JSON object')
+      }
+      return data
     })()
     entry = { promise, controller, waiters: 0 }
     inflight.set(url, entry)
@@ -134,8 +199,6 @@ async function fetchJsonDeduped(url, signal, { retries = MAX_RETRIES, allowEmpty
       entry.controller.abort()
     }
   }
-
-  const abortError = () => new DOMException('The operation was aborted.', 'AbortError')
 
   try {
     if (!signal) {
@@ -211,12 +274,19 @@ export function cacheSurah(surahNum, translationId, reciterId, data) {
 // Al-Faatiha (1) and At-Tawbah (9). The regex approach broke due to diacritical
 // mark ordering, so we strip by word count after verifying it starts with baa.
 export function stripBismillahFromVerse(text) {
+  if (typeof text !== 'string') {
+    return ''
+  }
   const words = text.split(/\s+/)
   if (words.length > 4 && /^ب/.test(words[0])) {
     return words.slice(4).join(' ')
   }
   return text
 }
+
+// Verse arrays are parallel (indexed by verse), so a malformed verse keeps its
+// slot with empty text rather than being dropped or crashing the mapper.
+const verseText = text => (typeof text === 'string' ? text : '')
 
 export async function fetchSurahText(surahNumber, translationId, signal) {
   const url = `${TEXT_API}/surah/${surahNumber}/editions/quran-uthmani,${translationId}`
@@ -237,15 +307,15 @@ export async function fetchSurahText(surahNumber, translationId, signal) {
     // any font-specific display substitution happens at render time, not here, so
     // copy, share, and search use the original text.
     verses: arabicData.ayahs.map(a => {
-      let text = a.text
-      if (stripBismillah && a.numberInSurah === 1) {
+      let text = verseText(a?.text)
+      if (stripBismillah && a?.numberInSurah === 1) {
         text = stripBismillahFromVerse(text)
       }
-      return { number: a.numberInSurah, text }
+      return { number: a?.numberInSurah, text }
     }),
     translationVerses: translationData.ayahs.map(a => ({
-      number: a.numberInSurah,
-      text: a.text
+      number: a?.numberInSurah,
+      text: verseText(a?.text)
     }))
   }
 }
@@ -266,24 +336,55 @@ export async function fetchSurahAudio(cdnReciterId, chapterNumber, signal) {
     throw new ApiError('invalid', 'Audio URL host is not allowlisted')
   }
 
-  return {
-    audioUrl: file.audio_url,
-    duration: file.duration,
-    verseTimings: (file.verse_timings || []).map(vt => ({
+  const verseTimings = mapVerseTimings(file.verse_timings)
+  if (!verseTimings) {
+    throw new ApiError('invalid', 'Malformed verse timing in the middle of the surah')
+  }
+  const duration = isTime(file.duration)
+    ? file.duration
+    : verseTimings[verseTimings.length - 1]?.timestampTo || 0
+  return { audioUrl: file.audio_url, duration, verseTimings }
+}
+
+const isTime = v => typeof v === 'number' && Number.isFinite(v) && v >= 0
+
+// qurancdn verse_timings -> verseTimings. Word segments are matched by word
+// index, so a malformed one is simply dropped. Verse timings are indexed by
+// verse position, so only malformed entries at the end can be dropped; one in
+// the middle would shift every later verse onto the wrong text, so the
+// response is rejected (null) and the next audio source is tried instead.
+function mapVerseTimings(list) {
+  if (!Array.isArray(list)) {
+    return []
+  }
+  const out = []
+  let gap = false
+  for (const vt of list) {
+    if (
+      !vt ||
+      typeof vt.verse_key !== 'string' ||
+      !isTime(vt.timestamp_from) ||
+      !isTime(vt.timestamp_to)
+    ) {
+      gap = true
+      continue
+    }
+    if (gap) {
+      return null
+    }
+    out.push({
       verseKey: vt.verse_key,
       timestampFrom: vt.timestamp_from,
       timestampTo: vt.timestamp_to,
-      segments: (vt.segments || [])
+      segments: (Array.isArray(vt.segments) ? vt.segments : [])
         .filter(
-          s => Array.isArray(s) && s.length >= 3 && s[0] != null && s[1] != null && s[2] != null
+          s =>
+            Array.isArray(s) && Number.isInteger(s[0]) && s[0] >= 1 && isTime(s[1]) && isTime(s[2])
         )
-        .map(s => ({
-          wordIndex: s[0] - 1,
-          from: s[1],
-          to: s[2]
-        }))
-    }))
+        .map(s => ({ wordIndex: s[0] - 1, from: s[1], to: s[2] }))
+    })
   }
+  return out
 }
 
 // Full-surah audio from mp3quran.net for a reciter with an `mp3quran`
@@ -300,17 +401,9 @@ export async function fetchMp3QuranAudio(reciter, surahNumber, signal) {
   if (!isAllowedAudioUrl(audioUrl)) {
     throw new ApiError('invalid', 'Audio URL host is not allowlisted')
   }
-  let data
-  try {
-    data = await fetchJsonDeduped(timingUrl, signal, { retries: 1 })
-  } catch (err) {
-    // A body that is not JSON (the API sometimes prepends PHP warnings) is a
-    // bad response, not a network failure.
-    if (err instanceof SyntaxError) {
-      throw new ApiError('invalid', 'Invalid mp3quran timing response')
-    }
-    throw err
-  }
+  // A body that is not JSON (the API sometimes prepends PHP warnings) is
+  // rejected as kind 'invalid' by fetchJsonDeduped.
+  const data = await fetchJsonDeduped(timingUrl, signal, { retries: 1 })
   const ayahCount = SURAHS[surahNumber - 1]?.numberOfAyahs
   const verseTimings = mapMp3QuranTimings(data, surahNumber, ayahCount)
   if (!verseTimings) {
@@ -369,11 +462,11 @@ export async function fetchTranslations(surahNumber, editionIds, signal) {
   }
   return {
     translations: data.data
-      .filter(ed => Array.isArray(ed?.ayahs))
+      .filter(ed => Array.isArray(ed?.ayahs) && typeof ed.edition?.identifier === 'string')
       .map(ed => ({
-        id: ed.edition?.identifier,
-        name: ed.edition?.englishName || ed.edition?.name || ed.edition?.identifier,
-        verses: ed.ayahs.map(a => ({ number: a.numberInSurah, text: a.text }))
+        id: ed.edition.identifier,
+        name: ed.edition.englishName || ed.edition.name || ed.edition.identifier,
+        verses: ed.ayahs.map(a => ({ number: a?.numberInSurah, text: verseText(a?.text) }))
       }))
   }
 }
@@ -405,8 +498,10 @@ export async function fetchTafsir(tafsirId, surahNumber, ayahNumber, signal) {
   return { text: data.tafsir.text }
 }
 
-// In-memory cache for footnote bodies (stable content, revisited often while reading).
+// In-memory cache for footnote bodies (stable content, revisited often while
+// reading), capped with the oldest entry evicted first.
 const footnoteCache = new Map()
+export const FOOTNOTE_CACHE_MAX = 300
 
 // Lazy-load a single translation footnote by Quran.com foot_note id.
 export async function fetchFootnote(footnoteId, signal) {
@@ -422,6 +517,9 @@ export async function fetchFootnote(footnoteId, signal) {
   const id = data.foot_note.id ?? key
   // Normalize occasional HTML/entities into plain text for the sheet.
   const text = htmlToPlainText(data.foot_note.text)
+  if (footnoteCache.size >= FOOTNOTE_CACHE_MAX) {
+    footnoteCache.delete(footnoteCache.keys().next().value)
+  }
   footnoteCache.set(key, text)
   return { id, text }
 }
@@ -439,16 +537,16 @@ export async function fetchSurahTextQuranCom(surahNumber, translationId, signal)
   return {
     // Canonical code points preserved; display substitution happens at render time.
     verses: data.verses.map(v => {
-      let text = v.text_uthmani
-      if (stripBismillah && v.verse_number === 1) {
+      let text = verseText(v?.text_uthmani)
+      if (stripBismillah && v?.verse_number === 1) {
         text = stripBismillahFromVerse(text)
       }
-      return { number: v.verse_number, text }
+      return { number: v?.verse_number, text }
     }),
     translationVerses: data.verses.map(v => {
-      const parsed = parseTranslationText(v.translations?.[0]?.text || '')
+      const parsed = parseTranslationText(v?.translations?.[0]?.text || '')
       return {
-        number: v.verse_number,
+        number: v?.verse_number,
         text: parsed.text,
         segments: parsed.segments,
         footnotes: parsed.footnotes

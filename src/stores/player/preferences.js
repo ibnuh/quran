@@ -4,6 +4,7 @@
 // settingsSchema.js.
 
 import { BackupError, buildBackup, mergeBookmarks, sanitizeBookmarks } from '../../utils/backup.js'
+import { bookmarkKey } from '../../utils/bookmarks.js'
 import { STORAGE_KEY, PREFS_VERSION, TOTAL_SURAHS } from '../../config.js'
 import RECITERS from '../../data/reciters.js'
 import {
@@ -41,6 +42,7 @@ function ensurePrefsFlushListeners(store) {
     return
   }
   prefsFlushListenersBound = true
+  window.addEventListener('storage', e => prefsFlushStore?.syncPreferencesFromStorage(e))
   window.addEventListener('pagehide', flushPendingPreferences)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
@@ -90,6 +92,110 @@ function migratePrefs(raw) {
   return prefs
 }
 
+// -- Several tabs (or a tab and the installed app) share one preferences blob.
+//
+// Each tab writes the whole blob, so a plain write would erase list items
+// another tab added since this tab loaded. The user's lists are therefore
+// three-way merged against `base`: what this tab last read from or wrote to
+// storage. A change made by the other tab since `base` (added, removed, note
+// edited) is applied here; a change made here since `base` is kept. That lets
+// a removal win over a stale copy without storing tombstones. Everything else
+// (reading position, playback and display settings) stays per tab, with the
+// last writer's values in storage, as before.
+//
+// Merged on every `storage` event and again just before every write, which
+// also covers events a frozen or backgrounded tab never received.
+
+const syncBase = new WeakMap()
+
+const downloadKey = d => `${d.reciter}:${d.surah}`
+const KEYED_LISTS = [
+  ['bookmarks', bookmarkKey, b => b.note || ''],
+  ['downloadedSurahs', downloadKey, () => '']
+]
+const MAX_RECENT = 10
+
+function snapshot(prefs, raw) {
+  const base = { raw, recentSurahs: [...(prefs.recentSurahs || [])] }
+  for (const [list, key, value] of KEYED_LISTS) {
+    base[list] = new Map((prefs[list] || []).map(x => [key(x), value(x)]))
+  }
+  return base
+}
+
+// Keyed list: local order first, then items the other tab added.
+function mergeKeyed(mine, theirs, base, key, value) {
+  const theirsByKey = new Map(theirs.map(x => [key(x), x]))
+  const out = []
+  for (const item of mine) {
+    const k = key(item)
+    const other = theirsByKey.get(k)
+    const changedHere = !base.has(k) || base.get(k) !== value(item)
+    if (!other) {
+      // Missing there: added here (keep) or removed there (drop, unless
+      // it was also edited here since).
+      if (changedHere) {
+        out.push(item)
+      }
+    } else {
+      out.push(!changedHere && base.get(k) !== value(other) ? other : item)
+    }
+  }
+  const mineKeys = new Set(mine.map(key))
+  for (const item of theirs) {
+    // Added there (not removed here).
+    if (!mineKeys.has(key(item)) && !base.has(key(item))) {
+      out.push(item)
+    }
+  }
+  return out
+}
+
+// Recent surahs are most-recent-first: the side that changed goes first.
+function mergeRecent(mine, theirs, base) {
+  if (mine.length === base.length && mine.every((n, i) => n === base[i])) {
+    return theirs
+  }
+  return [...new Set([...mine, ...theirs])].slice(0, MAX_RECENT)
+}
+
+const sameItems = (a, b) => a.length === b.length && a.every((x, i) => x === b[i])
+
+// Merge another tab's blob (a raw storage string) into the store's lists.
+// Returns false when the blob cannot be used.
+function mergeStored(store, raw) {
+  const base = syncBase.get(store)
+  if (!base || raw == null || raw === base.raw) {
+    return false
+  }
+  let theirs
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed?.version > PREFS_VERSION) {
+      return false
+    }
+    theirs = normalizePrefs(migratePrefs(parsed))
+  } catch {
+    return false
+  }
+  for (const [list, key, value] of KEYED_LISTS) {
+    if (Array.isArray(theirs[list])) {
+      const merged = mergeKeyed(store[list], theirs[list], base[list], key, value)
+      if (!sameItems(merged, store[list])) {
+        store[list] = merged
+      }
+    }
+  }
+  if (Array.isArray(theirs.recentSurahs)) {
+    const merged = mergeRecent(store.recentSurahs, theirs.recentSurahs, base.recentSurahs)
+    if (!sameItems(merged, store.recentSurahs)) {
+      store.recentSurahs = merged
+    }
+  }
+  syncBase.set(store, snapshot(theirs, raw))
+  return true
+}
+
 export const preferencesState = () => ({
   // Set once importBackup has written storage, until the page reloads.
   importPending: false
@@ -115,9 +221,31 @@ export const preferencesActions = {
       return
     }
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(persistedPrefs(this, PREFS_VERSION)))
+      // Pick up list changes another tab saved since this tab last synced.
+      mergeStored(this, localStorage.getItem(STORAGE_KEY))
+      const prefs = persistedPrefs(this, PREFS_VERSION)
+      const raw = JSON.stringify(prefs)
+      localStorage.setItem(STORAGE_KEY, raw)
+      syncBase.set(this, snapshot(prefs, raw))
     } catch {
       // Ignore storage errors (private mode, quota, corrupt JSON).
+    }
+  },
+
+  // `storage` event: another tab saved preferences. Only the lists are
+  // merged; this tab does not write back, so tabs never ping-pong. The event
+  // is only a trigger: its payload may be older than what this tab has since
+  // read and written, so the current blob is merged instead. Ignored while
+  // an import awaits its reload, and when the blob was removed (settings
+  // reset or cleared site data in another tab).
+  syncPreferencesFromStorage(event) {
+    if (event?.key !== STORAGE_KEY || this.importPending) {
+      return
+    }
+    try {
+      mergeStored(this, localStorage.getItem(STORAGE_KEY))
+    } catch {
+      // Storage unavailable.
     }
   },
 
@@ -176,7 +304,9 @@ export const preferencesActions = {
     try {
       const saved = localStorage.getItem(STORAGE_KEY)
       if (!saved) {
-        // First visit: apply responsive defaults
+        // First visit: apply responsive defaults. Lists start empty, so a
+        // second tab's first save is merged rather than overwritten.
+        syncBase.set(this, snapshot(this, null))
         this.applyResponsiveDefaults()
         void ensureArabicFontLoaded(this.arabicFont)
         return
@@ -184,6 +314,7 @@ export const preferencesActions = {
 
       const raw = JSON.parse(saved)
       const prefs = normalizePrefs(migratePrefs(raw))
+      syncBase.set(this, snapshot(prefs, saved))
       // Always persist the current schema version after a successful load/migrate.
       if (raw?.version !== PREFS_VERSION) {
         // Defer so field assignment below is reflected in the write.
