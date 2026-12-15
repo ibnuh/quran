@@ -93,9 +93,11 @@ onBeforeUnmount(() => {
       :aria-label="$t('header.jumpToJuz')"
       @click.stop="toggle"
     >
-      <!-- Phones: the label alone keeps the toolbar inside narrow screens. -->
+      <!-- Phones: the label alone keeps the toolbar inside narrow screens. Below
+           360px even the label is too wide in some languages and fonts, so the
+           icon and the number stand in for it. -->
       <svg
-        class="hidden sm:block"
+        class="block min-[360px]:hidden sm:block"
         width="14"
         height="14"
         viewBox="0 0 24 24"
@@ -104,7 +106,10 @@ onBeforeUnmount(() => {
       >
         <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
       </svg>
-      <span>{{ $t('header.juzLabel', { n: store.currentJuz }) }}</span>
+      <span class="min-[360px]:hidden" aria-hidden="true">{{ store.currentJuz }}</span>
+      <span class="hidden min-[360px]:inline">{{
+        $t('header.juzLabel', { n: store.currentJuz })
+      }}</span>
     </button>
 
     <Transition name="theme-pop">
