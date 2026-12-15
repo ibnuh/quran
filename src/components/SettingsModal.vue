@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useFocusTrap } from '../composables/useFocusTrap.js'
 import SettingsPlaybackTab from './SettingsPlaybackTab.vue'
 import SettingsDisplayTab from './SettingsDisplayTab.vue'
@@ -12,6 +12,14 @@ const panelRef = ref(null)
 useFocusTrap(panelRef, { onEscape: () => emit('close'), autoFocus: false })
 
 const activeTab = ref('playback')
+const scrollRef = ref(null)
+// Each tab starts at the top; the body scroller is shared, so without this a
+// newly opened tab would inherit the previous tab's scroll offset.
+watch(activeTab, () => {
+  if (scrollRef.value) {
+    scrollRef.value.scrollTop = 0
+  }
+})
 const TABS = [
   { id: 'playback', labelKey: 'settings.tabPlayback' },
   { id: 'display', labelKey: 'settings.tabDisplay' },
@@ -64,9 +72,11 @@ function onTabKeydown(event, index) {
       ></div>
 
       <div ref="panelRef" class="relative w-full sm:max-w-sm h-full shadow-2xl">
-        <div class="bg-card h-full overflow-y-auto scrollable settings-safe-area">
+        <!-- The header sits outside the scroller so its divider spans the full
+             panel width instead of stopping at the scrollbar gutter. -->
+        <div class="bg-card h-full flex flex-col settings-safe-area">
           <div
-            class="sticky top-0 bg-card z-10 border-b border-border"
+            class="shrink-0 bg-card z-10 border-b border-border"
             style="padding-top: max(1rem, env(safe-area-inset-top, 0px))"
           >
             <div class="flex items-center justify-between px-5 pb-3">
@@ -111,7 +121,11 @@ function onTabKeydown(event, index) {
             </div>
           </div>
 
-          <div class="p-5">
+          <div
+            ref="scrollRef"
+            class="flex-1 min-h-0 overflow-y-auto scrollable p-5"
+            data-testid="settings-scroll"
+          >
             <!-- Playback -->
             <div
               v-show="activeTab === 'playback'"

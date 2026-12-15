@@ -50,7 +50,7 @@ test('bookmarks panel shows bookmarked verse after adding', async ({ page }) => 
 
 test('bookmark header badge shows count', async ({ page }) => {
   await page.getByLabel('Bookmark this verse').click()
-  const badge = page.locator('header button[aria-label="Show bookmarks"] .bg-accent')
+  const badge = page.locator('header button[aria-label="Show bookmarks"] .header-badge')
   await expect(badge).toHaveText('1')
 })
 
@@ -102,4 +102,56 @@ test('bookmark remove button appears on hover in panel', async ({ page }) => {
   const panel = page.getByRole('dialog', { name: 'Bookmarks' })
   const items = panel.locator('button').filter({ hasText: 'Al-Faatiha' })
   await expect(items.first()).toBeVisible()
+})
+
+test('bookmark remove button becomes visible when reached with Tab', async ({ page }) => {
+  await page.getByLabel('Bookmark this verse').click()
+  await page.getByLabel('Show bookmarks').click()
+  const dialog = page.getByRole('dialog', { name: 'Bookmarks' })
+  const remove = dialog.getByLabel(/^Remove bookmark for/)
+  await expect(remove).toHaveCSS('opacity', '0')
+  // Clear all, Close, the bookmark, Add note, then Remove.
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press('Tab')
+  }
+  await expect(remove).toBeFocused()
+  await expect(remove).toHaveCSS('opacity', '1')
+})
+
+test('empty bookmarks hint meets 4.5:1 contrast in every theme', async ({ page }) => {
+  await page.getByLabel('Show bookmarks').click()
+  const hint = page.getByText('Tap the bookmark icon on any verse to save it here')
+  await expect(hint).toBeVisible()
+  const themes = [
+    'light',
+    'dark',
+    'black',
+    'sepia',
+    'midnight',
+    'nature',
+    'ocean',
+    'rose',
+    'sunset',
+    'lavender'
+  ]
+  for (const theme of themes) {
+    const ratio = await hint.evaluate((el, t) => {
+      document.documentElement.setAttribute('data-theme', t)
+      const rgb = c => {
+        const ctx = document.createElement('canvas').getContext('2d')
+        ctx.fillStyle = c
+        ctx.fillRect(0, 0, 1, 1)
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3)
+      }
+      const lum = c =>
+        rgb(c)
+          .map(v => v / 255)
+          .map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+          .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0)
+      const card = getComputedStyle(el.closest('.bg-card')).backgroundColor
+      const [a, b] = [lum(getComputedStyle(el).color), lum(card)].sort((x, y) => y - x)
+      return (a + 0.05) / (b + 0.05)
+    }, theme)
+    expect(ratio, theme).toBeGreaterThanOrEqual(4.5)
+  }
 })

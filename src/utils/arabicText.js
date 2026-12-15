@@ -89,7 +89,14 @@ export function parseTajweed(raw) {
   if (!raw) {
     return []
   }
-  const cleaned = raw.replace(/<span class=end>[\s\S]*?<\/span>/g, '')
+  // quran.com's tajweed text joins a waqf (pause) mark to its word with a ZWNJ
+  // ("word\u200cۚ") where the plain Uthmani text has a space ("word ۚ"). Fonts then
+  // seat the mark on the ZWNJ below the line and Chrome may wrap it onto the next
+  // line alone; a space matches the plain rendering and lets toTajweedWords attach
+  // the mark to its word. Tags between the ZWNJ and the mark are kept.
+  const cleaned = raw
+    .replace(/<span class=end>[\s\S]*?<\/span>/g, '')
+    .replace(/\u200c((?:<[^>]*>)*)(?=[\u06D6-\u06ED])/g, ' $1')
   const segments = []
   const re = /<tajweed class=([a-z_]+)>([\s\S]*?)<\/tajweed>/g
   let last = 0

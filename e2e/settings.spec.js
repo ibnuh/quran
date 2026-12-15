@@ -84,3 +84,90 @@ test('pressing Enter in the reciter picker selects the first match', async ({ pa
   })
   expect(stored).toBe('sudais')
 })
+
+async function openSettings(page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'Settings' })
+  await expect(modal).toBeVisible()
+  return modal
+}
+
+test('switching settings tabs starts the new tab at the top', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 600 })
+  const modal = await openSettings(page)
+  const scroller = modal.getByTestId('settings-scroll')
+  await scroller.evaluate(el => (el.scrollTop = 400))
+  expect(await scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+
+  await modal.getByRole('tab', { name: 'Display' }).click()
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(0)
+
+  // Arrow-key tab navigation resets too.
+  await scroller.evaluate(el => (el.scrollTop = 300))
+  await page.keyboard.press('ArrowRight')
+  await expect(modal.getByRole('tab', { name: 'Reading' })).toHaveAttribute('aria-selected', 'true')
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(0)
+})
+
+test('the settings tab strip divider spans the full panel width', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const modal = await openSettings(page)
+  const tablist = modal.getByRole('tablist')
+  const header = tablist.locator('xpath=..')
+  const panel = tablist.locator('xpath=../../..')
+  // Poll: the drawer slides in, so compare once both boxes have settled.
+  await expect
+    .poll(async () => {
+      const [h, p] = [await header.boundingBox(), await panel.boundingBox()]
+      return [Math.round(h.x - p.x), Math.round(h.width - p.width), Math.round(p.x)]
+    })
+    .toEqual([0, 0, 0])
+})
+
+test('all settings toggle labels share one style', async ({ page }) => {
+  const modal = await openSettings(page)
+  await modal.getByRole('tab', { name: 'Display' }).click()
+  const color = name =>
+    modal
+      .locator('label', { has: page.getByRole('checkbox') })
+      .filter({ hasText: name })
+      .locator('span')
+      .first()
+      .evaluate(el => getComputedStyle(el).color)
+  expect(await color('Animations')).toBe(await color('Justify Arabic text'))
+  expect(await color('Animations')).toBe(await color('End-of-verse ornament'))
+})
+
+test('repeat count buttons use singular and plural names', async ({ page }) => {
+  const modal = await openSettings(page)
+  const row = modal.locator('[data-repeat-count="verseRepeatCount"]')
+  await expect(row.getByLabel('Play 1 time', { exact: true })).toBeVisible()
+  await expect(row.getByLabel('Play 2 times', { exact: true })).toBeVisible()
+})
+
+test('theme names are translated in the Arabic UI', async ({ page }) => {
+  await page.evaluate(() =>
+    localStorage.setItem('quran-player-prefs', JSON.stringify({ version: 3, uiLanguage: 'ar' }))
+  )
+  await page.reload()
+  await waitForSurahLoad(page)
+  await page.getByRole('button', { name: 'الإعدادات', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'الإعدادات' })
+  await modal.getByRole('tab', { name: 'العرض' }).click()
+  await expect(modal.getByText('داكن', { exact: true })).toBeVisible()
+  await expect(modal.getByText('Dark', { exact: true })).toHaveCount(0)
+})
+
+test('Latin picker labels are direction-isolated in the RTL UI', async ({ page }) => {
+  await page.evaluate(() =>
+    localStorage.setItem('quran-player-prefs', JSON.stringify({ version: 3, uiLanguage: 'ar' }))
+  )
+  await page.reload()
+  await waitForSurahLoad(page)
+  await page.getByRole('button', { name: 'الإعدادات', exact: true }).click()
+  const modal = page.getByRole('dialog', { name: 'الإعدادات' })
+  const label = modal.locator('button.trigger span[dir="auto"]').filter({ hasText: 'Al-Faatiha' })
+  await expect(label.first()).toBeVisible()
+  // dir="auto" resolves Latin labels to LTR, so "1. Al-Faatiha" keeps its order.
+  expect(await label.first().evaluate(el => getComputedStyle(el).direction)).toBe('ltr')
+})

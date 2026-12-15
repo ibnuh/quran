@@ -1,13 +1,16 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
 import JUZS from '../data/juzs.js'
 import { isRtlDocument } from '../utils/direction.js'
+import { setOverlayOpen } from '../composables/useFloatingNotices.js'
 
 const store = usePlayerStore()
 const emit = defineEmits(['close', 'select'])
 const showPicker = ref(false)
 const pickerRef = ref(null)
+// Floating notices step aside while the grid is open instead of covering it.
+watch(showPicker, open => setOverlayOpen('juz-menu', open))
 
 function toggle() {
   showPicker.value = !showPicker.value
@@ -76,21 +79,37 @@ function onKeydown(e) {
   }
 }
 
-onMounted(() => document.addEventListener('click', onClickOutside))
-onBeforeUnmount(() => document.removeEventListener('click', onClickOutside))
+onMounted(() => document.addEventListener('click', onClickOutside, true))
+onBeforeUnmount(() => {
+  setOverlayOpen('juz-menu', false)
+  document.removeEventListener('click', onClickOutside, true)
+})
 </script>
 
 <template>
   <div ref="pickerRef" class="relative juz-picker-wrapper" @keydown="onKeydown">
     <button
-      class="flex items-center gap-1.5 px-2.5 py-1.5 min-w-11 min-h-11 justify-center rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer text-white hover:bg-white/10 active:scale-90 transition-all"
+      class="flex items-center gap-1.5 px-1 sm:px-2.5 py-1.5 min-w-11 min-h-11 justify-center rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer text-white hover:bg-white/10 active:scale-90 transition-all"
       :aria-label="$t('header.jumpToJuz')"
       @click.stop="toggle"
     >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+      <!-- Phones: the label alone keeps the toolbar inside narrow screens. Below
+           360px even the label is too wide in some languages and fonts, so the
+           icon and the number stand in for it. -->
+      <svg
+        class="block min-[360px]:hidden sm:block"
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        aria-hidden="true"
+      >
         <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />
       </svg>
-      <span>Juz {{ store.currentJuz }}</span>
+      <span class="min-[360px]:hidden" aria-hidden="true">{{ store.currentJuz }}</span>
+      <span class="hidden min-[360px]:inline">{{
+        $t('header.juzLabel', { n: store.currentJuz })
+      }}</span>
     </button>
 
     <Transition name="theme-pop">

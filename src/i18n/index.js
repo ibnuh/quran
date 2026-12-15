@@ -8,6 +8,32 @@ export const UI_LOCALES = [
   { code: 'ur', name: 'اردو', dir: 'rtl' }
 ]
 
+// Arabic has six plural forms (CLDR: zero, one, two, few, many, other). Messages
+// that spell out all six use them; shorter ones fall back to the default rule.
+export function arabicPluralRule(choice, choicesLength, orgRule) {
+  if (choicesLength < 6) {
+    return orgRule ? orgRule(choice, choicesLength) : Math.min(Math.abs(choice), choicesLength - 1)
+  }
+  const n = Math.abs(choice)
+  const mod100 = n % 100
+  if (n === 0) {
+    return 0
+  }
+  if (n === 1) {
+    return 1
+  }
+  if (n === 2) {
+    return 2
+  }
+  if (mod100 >= 3 && mod100 <= 10) {
+    return 3
+  }
+  if (mod100 >= 11) {
+    return 4
+  }
+  return 5
+}
+
 export const i18n = createI18n({
   legacy: false,
   globalInjection: true,
@@ -17,7 +43,8 @@ export const i18n = createI18n({
   // (and are precached by the service worker, so they still work offline).
   messages: { en },
   missingWarn: false,
-  fallbackWarn: false
+  fallbackWarn: false,
+  pluralRules: { ar: arabicPluralRule }
 })
 
 const LOCALE_LOADERS = {

@@ -59,7 +59,7 @@ test('verse list panel opens and shows verses', async ({ page }) => {
   await page.getByLabel('Show verse list').click()
   const panel = page.getByRole('dialog', { name: 'Verse list' })
   await expect(panel).toBeVisible()
-  const items = panel.locator('[class*="scroll-mt-16"]')
+  const items = panel.locator('.verse-list-item')
   await expect(items).toHaveCount(7)
 })
 
@@ -73,7 +73,7 @@ test('verse list panel closes on escape', async ({ page }) => {
 test('clicking a verse in the list navigates to it', async ({ page }) => {
   await page.getByLabel('Show verse list').click()
   const panel = page.getByRole('dialog', { name: 'Verse list' })
-  const items = panel.locator('[class*="scroll-mt-16"]')
+  const items = panel.locator('.verse-list-item')
   if (items.length > 1) {
     await items.nth(1).click()
     await expect(verseBadge(page)).not.toHaveText('1')

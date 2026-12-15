@@ -70,9 +70,11 @@ watch(() => [store.tafsirSource, store.currentVerseIndex, store.currentSurahNum]
             class="shrink-0 flex items-center justify-between gap-3 px-4 pb-3 border-b border-border"
             style="padding-top: max(0.75rem, env(safe-area-inset-top, 0px))"
           >
-            <div class="min-w-0">
-              <h3 class="text-sm font-semibold text-body truncate">{{ $t('panels.tafsir') }}</h3>
-              <p class="text-xs text-muted truncate">{{ surahName }} {{ verseNumber }}</p>
+            <div class="min-w-0 min-h-[2.375rem] flex flex-col justify-center">
+              <h3 class="text-sm font-semibold text-muted uppercase tracking-wider truncate">
+                {{ $t('panels.tafsir') }}
+              </h3>
+              <p class="text-xs text-body truncate mt-0.5">{{ surahName }} {{ verseNumber }}</p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <select
@@ -84,7 +86,7 @@ watch(() => [store.tafsirSource, store.currentVerseIndex, store.currentSurahNum]
                 <option v-for="t in TAFSIRS" :key="t.id" :value="t.id">{{ t.name }}</option>
               </select>
               <button
-                class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface transition-colors text-muted cursor-pointer"
+                class="w-8 h-8 rounded-full flex items-center justify-center bg-surface hover:bg-border/60 hover:text-body transition-colors text-muted cursor-pointer"
                 :aria-label="$t('panels.closeTafsir')"
                 @click="emit('close')"
               >

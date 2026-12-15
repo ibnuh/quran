@@ -158,7 +158,7 @@ const VERSE_ACTIONS = [
         :key="theme.id"
         class="theme-swatch flex flex-col items-center gap-1.5 p-2 rounded-lg cursor-pointer"
         :class="store.theme === theme.id ? 'bg-primary/10 ring-2 ring-primary' : 'hover:bg-surface'"
-        :aria-label="$t('header.selectTheme', { name: theme.name })"
+        :aria-label="$t('header.selectTheme', { name: $t('themeNames.' + theme.id) })"
         @click="store.setTheme(theme.id)"
       >
         <span
@@ -168,7 +168,7 @@ const VERSE_ACTIONS = [
             borderColor: theme.colors.primary
           }"
         ></span>
-        <span class="text-[0.65rem] text-body">{{ theme.name }}</span>
+        <span class="text-[0.65rem] text-body">{{ $t('themeNames.' + theme.id) }}</span>
       </button>
     </div>
   </div>
@@ -194,7 +194,6 @@ const VERSE_ACTIONS = [
       @update:model-value="store.setAnimations($event)"
     />
     <ToggleRow
-      label-class="text-sm text-body"
       :label="$t('settings.justify')"
       :hint="$t('settings.justifyHint')"
       :model-value="store.justifyText"
@@ -203,7 +202,6 @@ const VERSE_ACTIONS = [
       @update:model-value="store.setJustifyText($event)"
     />
     <ToggleRow
-      label-class="text-sm text-body"
       :label="$t('settings.endOrnament')"
       :hint="$t('settings.endOrnamentHint')"
       :model-value="store.verseEndOrnament"

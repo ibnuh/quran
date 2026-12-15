@@ -8,8 +8,7 @@ defineProps({
   hint: { type: String, default: '' },
   modelValue: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
-  disabledReason: { type: String, default: '' },
-  labelClass: { type: String, default: 'text-sm font-medium text-muted' }
+  disabledReason: { type: String, default: '' }
 })
 const emit = defineEmits(['update:modelValue'])
 </script>
@@ -20,7 +19,9 @@ const emit = defineEmits(['update:modelValue'])
     :class="disabled ? 'cursor-not-allowed' : 'cursor-pointer'"
   >
     <div>
-      <span :class="[labelClass, { 'opacity-50': disabled }]">{{ label }}</span>
+      <!-- Option labels share one style (body text); section headings above
+           groups use the muted heading style, so the two stay distinct. -->
+      <span class="text-sm text-body" :class="{ 'opacity-50': disabled }">{{ label }}</span>
       <p v-if="disabled && disabledReason" class="text-xs text-muted/60 mt-0.5">
         {{ disabledReason }}
       </p>
