@@ -15,8 +15,10 @@
     "test:ui": "playwright test --ui",
     "test:obscura": "OBSCURA=1 playwright test",
     "test:obscura:headed": "OBSCURA=1 HEADED=1 playwright test",
+    "test:smoke": "playwright test --config playwright.smoke.config.js",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
+    "test:scripts": "node --test scripts/check-deploy.test.mjs",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write \"src/**/*.{js,vue,css}\"",
@@ -48,5 +50,16 @@
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2",
     "vue-eslint-parser": "^10.5.1"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "^15.0.5"
+    },
+    "js-beautify": {
+      "glob": "^15.0.5",
+      "editorconfig": {
+        "minimatch": "^11.0.13"
+      }
+    }
   }
 }

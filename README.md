@@ -60,8 +60,14 @@ npm run preview
 # Unit tests (Vitest)
 npm run test:unit
 
-# End-to-end tests (Playwright)
+# End-to-end tests (Playwright, against the dev server)
 npm test
+
+# Production smoke tests (builds, then runs Playwright against vite preview on port 4173)
+npm run test:smoke
+
+# Tests for the repo scripts (node:test)
+npm run test:scripts
 
 # Lint and format
 npm run lint
@@ -77,11 +83,23 @@ CI runs `npm run size` after the build. [`scripts/check-bundle-size.js`](scripts
 
 | Budget | What it covers | Limit (gzip) | Measured |
 | --- | --- | --- | --- |
-| `totalJs` | all JS chunks, including lazy panels and locales | 184 kB | 164.1 kB |
-| `totalCss` | all CSS files | 17.5 kB | 15.6 kB |
-| `entryJs` | the `index-*.js` entry chunk, which blocks first render | 84 kB | 74.7 kB |
+| `totalJs` | all JS chunks, including lazy panels and locales | 184 kB | 174.5 kB |
+| `totalCss` | all CSS files | 17.5 kB | 16.3 kB |
+| `entryJs` | the `index-*.js` entry chunk, which blocks first render | 84 kB | 79.0 kB |
 
-Limits sit about 12% above the measured sizes. When a change grows the bundle on purpose, re-run the check and raise the limit in the same PR so reviewers see it.
+Limits sit only about 5-8% above the measured sizes, so expect to revisit them before long. When a change grows the bundle on purpose, re-run the check and raise the limit in the same PR so reviewers see it.
+
+### Production smoke tests
+
+[`e2e-smoke/`](e2e-smoke/) holds a handful of Playwright tests that run against the production build instead of the dev server: the app boots on `/1`, the `/2/255` deep link lands on its verse, the lazy Settings panel opens, and the service worker registers, activates and controls the page, with no uncaught page errors. [`playwright.smoke.config.js`](playwright.smoke.config.js) builds the app and serves it with `vite preview --port 4173 --strictPort`; the API and audio mocks from `e2e/fixtures.js` keep it off the network. The Playwright workflow runs it after the main suite.
+
+### Deploy check
+
+After every push to `main`, the [Deploy check](.github/workflows/deploy-check.yml) workflow runs [`scripts/check-deploy.mjs`](scripts/check-deploy.mjs). It polls `/version.json` on production until it serves the pushed commit (failing after 10 minutes and naming the commit still live), then checks that `/` is served as HTML with the CSP, HSTS and `nosniff` headers, that `/sw.js` is JavaScript with `no-store` caching and that `/manifest.webmanifest` answers. It also warns when a missing file under `/assets/` falls back to `index.html`. Run it by hand with:
+
+```bash
+node scripts/check-deploy.mjs https://quran.ibnuhx.com <full commit sha> [--timeout=<seconds>]
+```
 
 ## Deployment
 

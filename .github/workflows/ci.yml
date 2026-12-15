@@ -37,6 +37,9 @@ jobs:
       - name: Unit tests
         run: npm run test:unit
 
+      - name: Script tests
+        run: npm run test:scripts
+
       - name: Build
         run: npm run build
 
