@@ -12,20 +12,29 @@ const showJumpInput = ref(false)
 const showToolsMenu = ref(false)
 const jumpVerseNum = ref('')
 const jumpInputRef = ref(null)
+const jumpChipRef = ref(null)
+
+function closeJumpInput({ refocus = false } = {}) {
+  showJumpInput.value = false
+  jumpVerseNum.value = ''
+  if (refocus) {
+    // The form sits over the chip; hand focus back to it when it closes.
+    nextTick(() => jumpChipRef.value?.focus?.())
+  }
+}
 
 function jumpToVerse() {
   const num = parseInt(jumpVerseNum.value)
   if (num >= 1 && num <= store.totalVerses) {
     emit('jump-to-verse', num - 1)
   }
-  showJumpInput.value = false
-  jumpVerseNum.value = ''
+  closeJumpInput({ refocus: true })
 }
 
 function onJumpKeydown(e) {
   if (e.key === 'Escape') {
-    showJumpInput.value = false
-    jumpVerseNum.value = ''
+    e.preventDefault()
+    closeJumpInput({ refocus: true })
   }
 }
 
@@ -221,7 +230,7 @@ function clearRepeat() {
 
 <template>
   <div
-    class="px-4 sm:px-12 pb-1 pt-3 landscape-compact:pb-2 landscape-compact:pt-1 landscape-compact:px-4 max-w-5xl mx-auto w-full pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]"
+    class="px-4 sm:px-12 pb-1 pt-3 landscape-compact:pb-2 landscape-compact:pt-1 landscape-compact:px-4 max-w-5xl mx-auto w-full pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] min-[400px]:pl-[max(1rem,env(safe-area-inset-left))] min-[400px]:pr-[max(1rem,env(safe-area-inset-right))]"
     :class="{ 'pt-2 pb-2': compact }"
   >
     <div
@@ -275,11 +284,11 @@ function clearRepeat() {
     />
 
     <div
-      class="grid grid-cols-[1fr_auto_1fr] items-center landscape-compact:mt-1"
+      class="transport-row grid grid-cols-[1fr_auto_1fr] items-center landscape-compact:mt-1"
       :class="compact ? 'mt-0' : 'mt-1'"
     >
       <!-- Left group: repeat utility on the edge, navigation hugging Play -->
-      <div class="flex items-center justify-between gap-1 sm:gap-2 min-w-0">
+      <div class="transport-group flex items-center justify-between gap-1 sm:gap-2 min-w-0">
         <button
           v-if="!compact"
           class="flex ctrl-btn"
@@ -327,7 +336,7 @@ function clearRepeat() {
         </button>
         <span v-else class="w-8 shrink-0" aria-hidden="true"></span>
 
-        <div class="flex items-center gap-1 sm:gap-2">
+        <div class="transport-group flex items-center gap-1 sm:gap-2">
           <button
             class="ctrl-btn flex"
             :disabled="!store.canPrevSurah"
@@ -419,8 +428,8 @@ function clearRepeat() {
       </button>
 
       <!-- Right group: navigation hugging Play, speed/tools utilities on the edge -->
-      <div class="flex items-center justify-between gap-1 sm:gap-2 min-w-0">
-        <div class="flex items-center gap-1 sm:gap-2">
+      <div class="transport-group flex items-center justify-between gap-1 sm:gap-2 min-w-0">
+        <div class="transport-group flex items-center gap-1 sm:gap-2">
           <button
             class="flex ctrl-btn"
             :disabled="!store.canNextVerse"
@@ -446,7 +455,7 @@ function clearRepeat() {
           </button>
         </div>
 
-        <div class="flex items-center gap-1 sm:gap-2">
+        <div class="transport-group flex items-center gap-1 sm:gap-2">
           <!-- Speed -->
           <div v-if="!compact" class="relative speed-wrapper">
             <button
@@ -461,7 +470,7 @@ function clearRepeat() {
               @click.stop="toggleSpeedMenu"
             >
               <span
-                class="text-[0.7rem] font-semibold tabular-nums min-w-[1.75rem] text-center rounded-md px-1 py-0.5"
+                class="speed-value text-[0.7rem] font-semibold tabular-nums min-w-[1.75rem] text-center rounded-md px-1 py-0.5"
                 :class="store.playbackSpeed !== 1 ? 'bg-primary/15' : ''"
                 >{{ store.playbackSpeed }}x</span
               >
@@ -510,12 +519,14 @@ function clearRepeat() {
                   d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"
                 />
               </svg>
-              <span v-if="sleepLabel" class="text-[0.7rem] font-semibold tabular-nums">{{
-                sleepLabel
-              }}</span>
+              <span
+                v-if="sleepLabel"
+                class="tools-sleep-label text-[0.7rem] font-semibold tabular-nums"
+                >{{ sleepLabel }}</span
+              >
               <span
                 v-if="toolsActive"
-                class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-primary"
+                class="absolute top-1.5 end-1.5 w-1.5 h-1.5 rounded-full bg-primary"
                 aria-hidden="true"
               ></span>
             </button>
@@ -652,6 +663,7 @@ function clearRepeat() {
     >
       <div class="relative inline-flex items-center gap-1 jump-verse-input-wrapper">
         <button
+          ref="jumpChipRef"
           class="verse-chip text-xs text-muted hover:text-primary transition-colors cursor-pointer px-3 py-1.5 min-h-10 rounded-full border border-border bg-surface/80 hover:border-primary/40 hover:bg-primary/5 inline-flex items-center gap-1.5"
           :aria-label="$t('controls.jumpToVerse')"
           :aria-expanded="showJumpInput"
@@ -673,31 +685,30 @@ function clearRepeat() {
             <path d="M7 10l5 5 5-5H7z" />
           </svg>
         </button>
-        <Transition name="speed-pop">
+        <!-- Opens over the chip's own row (centred on it) so it never covers
+             the Play button or the Prev/Next controls above. -->
+        <Transition name="jump-pop">
           <div
             v-if="showJumpInput"
-            class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 bg-card rounded-lg shadow-2xl border border-border p-2 z-50 flex items-center gap-1.5"
+            class="jump-form absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-50 flex items-center gap-2 w-max whitespace-nowrap min-h-10 ps-3.5 pe-1 py-1 bg-card rounded-full shadow-xl border border-primary/40"
             @keydown="onJumpKeydown"
           >
-            <span class="text-[0.65rem] text-muted">{{ $t('controls.goTo') }}</span>
+            <label for="jump-verse-input" class="text-xs text-muted">{{
+              $t('controls.goTo')
+            }}</label>
             <input
+              id="jump-verse-input"
               ref="jumpInputRef"
               v-model="jumpVerseNum"
               type="number"
               min="1"
               :max="store.totalVerses"
-              class="w-16 px-2 py-1 text-xs text-center rounded-md border border-border bg-surface text-body focus:outline-none focus:border-primary [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              class="w-14 h-8 px-2 text-xs text-center rounded-full border border-border bg-surface text-body focus:outline-none focus:border-primary [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
               placeholder="#"
               @keydown.enter="jumpToVerse"
-              @keydown.escape.prevent="
-                () => {
-                  showJumpInput = false
-                  jumpVerseNum = ''
-                }
-              "
             />
             <button
-              class="text-xs px-2 py-1 bg-primary text-white rounded-md font-medium cursor-pointer hover:bg-primary-dark transition-colors"
+              class="h-8 text-xs px-3 bg-primary text-white rounded-full font-medium cursor-pointer hover:bg-primary-dark transition-colors"
               @click="jumpToVerse"
             >
               {{ $t('controls.go') }}
@@ -785,6 +796,44 @@ function clearRepeat() {
 .ctrl-btn:disabled {
   opacity: 0.3;
   cursor: not-allowed;
+}
+
+/* Narrow phones: eight controls share ~300px, so trim padding, gaps and the
+   Play margin until the widest state (1.25x, sleep timer on) fits at 320px.
+   Buttons keep their 44px height. */
+@media (max-width: 399px) {
+  .transport-group {
+    gap: 0;
+  }
+  .transport-row .ctrl-btn {
+    padding-inline: 0.3125rem;
+  }
+  .transport-row .play-btn {
+    margin-inline: 0.375rem;
+  }
+  .speed-value {
+    min-width: 0;
+    padding-inline: 0;
+  }
+}
+/* Below md the countdown would push Audio tools off-screen; the active-tools
+   dot still shows a timer is running and the popover shows the time. */
+@media (max-width: 767px) {
+  .tools-sleep-label {
+    display: none;
+  }
+}
+
+.jump-pop-enter-active,
+.jump-pop-leave-active {
+  transition:
+    opacity 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.jump-pop-enter-from,
+.jump-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.96);
 }
 
 .speed-pop-enter-active,

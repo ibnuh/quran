@@ -12,7 +12,8 @@ function mockQuranComWithFootnotes(page) {
         verses: [
           {
             verse_number: 1,
-            text_uthmani: '\u0628\u0650\u0633\u0652\u0645\u0650 \u0627\u0644\u0644\u0651\u064e\u0647\u0650',
+            text_uthmani:
+              '\u0628\u0650\u0633\u0652\u0645\u0650 \u0627\u0644\u0644\u0651\u064e\u0647\u0650',
             translations: [
               {
                 text: 'In the name of Allah,<sup foot_note=195932>1</sup> the Entirely Merciful.<sup foot_note=195931>2</sup>'
@@ -26,7 +27,8 @@ function mockQuranComWithFootnotes(page) {
           },
           {
             verse_number: 3,
-            text_uthmani: '\u0627\u0644\u0631\u0651\u064e\u062d\u0652\u0645\u064e\u0670\u0646\u0650',
+            text_uthmani:
+              '\u0627\u0644\u0631\u0651\u064e\u062d\u0652\u0645\u064e\u0670\u0646\u0650',
             translations: [{ text: 'The Entirely Merciful.' }]
           },
           {
@@ -166,7 +168,10 @@ test('clicking outside the sheet closes footnotes', async ({ page }) => {
   await page.getByRole('button', { name: 'Footnote 1' }).click()
   await expect(page.getByRole('dialog', { name: 'Footnotes' })).toBeVisible()
   // Backdrop is visual-only; outside clicks hit page content and close via the pointer handler.
-  await page.locator('header').first().click({ position: { x: 8, y: 8 } })
+  await page
+    .locator('header')
+    .first()
+    .click({ position: { x: 8, y: 8 } })
   await expect(page.getByRole('dialog', { name: 'Footnotes' })).toHaveCount(0)
 })
 
@@ -214,4 +219,30 @@ test('footnotes can be disabled in settings', async ({ page }) => {
 
   await expect(page.getByRole('button', { name: /Footnote/ })).toHaveCount(0)
   await expect(page.locator('.verse-translation')).toContainText('In the name of Allah')
+})
+
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+
+  test('footnote markers have a larger tap target without changing their size', async ({
+    page
+  }) => {
+    await startWithSahih(page)
+    const marker = page.getByRole('button', { name: 'Footnote 1' })
+    await expect(marker).toBeVisible()
+    const box = await marker.boundingBox()
+    // The visible pill stays small; taps 14px from its centre still reach it.
+    expect(box.height).toBeLessThan(16)
+    const hits = await marker.evaluate(m => {
+      const r = m.getBoundingClientRect()
+      const cx = r.left + r.width / 2
+      const cy = r.top + r.height / 2
+      return [
+        [0, -14],
+        [-14, 0],
+        [14, 0]
+      ].map(([dx, dy]) => m.contains(document.elementFromPoint(cx + dx, cy + dy)))
+    })
+    expect(hits).toEqual([true, true, true])
+  })
 })

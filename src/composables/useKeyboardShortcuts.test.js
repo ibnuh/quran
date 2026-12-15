@@ -183,4 +183,133 @@ describe('useKeyboardShortcuts', () => {
     expect(prevVerse).toHaveBeenCalledTimes(1)
     expect(nextVerse).toHaveBeenCalledTimes(1)
   })
+
+  it('navigates and opens help while focus rests on an ordinary button or link', async () => {
+    wrapper = mountShortcuts({ togglePlay, nextVerse, prevVerse, toggleHelp })
+    await nextTick()
+
+    // A mouse click leaves focus on the clicked button; shortcuts must keep working.
+    const button = document.createElement('button')
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    button.appendChild(svg)
+    document.body.appendChild(button)
+    const anchor = document.createElement('a')
+    anchor.href = '#'
+    document.body.appendChild(anchor)
+
+    const right = key('ArrowRight', button)
+    key('ArrowLeft', anchor)
+    key('ArrowRight', svg)
+    key('Slash', button, { key: '?' })
+    expect(nextVerse).toHaveBeenCalledTimes(2)
+    expect(prevVerse).toHaveBeenCalledTimes(1)
+    expect(toggleHelp).toHaveBeenCalledTimes(1)
+    expect(right.defaultPrevented).toBe(true)
+  })
+
+  it('leaves Space on a focused button to its native activation', async () => {
+    wrapper = mountShortcuts({ togglePlay, nextVerse, prevVerse, toggleHelp })
+    await nextTick()
+
+    const button = document.createElement('button')
+    document.body.appendChild(button)
+    const e = key('Space', button)
+    const enter = key('Enter', button, { key: 'Enter' })
+    expect(togglePlay).not.toHaveBeenCalled()
+    expect(e.defaultPrevented).toBe(false)
+    expect(enter.defaultPrevented).toBe(false)
+  })
+
+  it.each([
+    'listbox',
+    'option',
+    'tablist',
+    'tab',
+    'radiogroup',
+    'radio',
+    'slider',
+    'combobox',
+    'menuitemradio'
+  ])('suppresses shortcuts inside role=%s', async role => {
+    wrapper = mountShortcuts({ togglePlay, nextVerse, prevVerse, toggleHelp })
+    await nextTick()
+
+    const widget = document.createElement('div')
+    widget.setAttribute('role', role)
+    const inner = document.createElement('button')
+    widget.appendChild(inner)
+    document.body.appendChild(widget)
+
+    for (const target of [widget, inner]) {
+      key('ArrowRight', target)
+      key('ArrowLeft', target)
+      key('Space', target)
+    }
+    expect(nextVerse).not.toHaveBeenCalled()
+    expect(prevVerse).not.toHaveBeenCalled()
+    expect(togglePlay).not.toHaveBeenCalled()
+  })
+
+  it('suppresses arrows on buttons inside a dialog but keeps ? for help', async () => {
+    wrapper = mountShortcuts({ togglePlay, nextVerse, prevVerse, toggleHelp })
+    await nextTick()
+
+    const dialog = document.createElement('div')
+    dialog.setAttribute('role', 'dialog')
+    const button = document.createElement('button')
+    dialog.appendChild(button)
+    document.body.appendChild(dialog)
+
+    key('ArrowRight', button)
+    key('Space', dialog)
+    expect(nextVerse).not.toHaveBeenCalled()
+    expect(togglePlay).not.toHaveBeenCalled()
+    key('Slash', button, { key: '?' })
+    expect(toggleHelp).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores keys in inputs and selects, including ?', async () => {
+    wrapper = mountShortcuts({ togglePlay, nextVerse, prevVerse, toggleHelp })
+    await nextTick()
+
+    const input = document.createElement('input')
+    const select = document.createElement('select')
+    document.body.append(input, select)
+    key('ArrowRight', input)
+    key('Slash', input, { key: '?' })
+    key('ArrowLeft', select)
+    expect(nextVerse).not.toHaveBeenCalled()
+    expect(prevVerse).not.toHaveBeenCalled()
+    expect(toggleHelp).not.toHaveBeenCalled()
+  })
+
+  it('suppresses arrows while a modal is open even if focus stayed outside it', async () => {
+    wrapper = mountShortcuts({ togglePlay, nextVerse, prevVerse, toggleHelp })
+    await nextTick()
+
+    const opener = document.createElement('button')
+    const modal = document.createElement('div')
+    modal.setAttribute('role', 'dialog')
+    modal.setAttribute('aria-modal', 'true')
+    document.body.append(opener, modal)
+    key('ArrowRight', opener)
+    key('Space', document.body)
+    expect(nextVerse).not.toHaveBeenCalled()
+    expect(togglePlay).not.toHaveBeenCalled()
+
+    modal.remove()
+    key('ArrowRight', opener)
+    expect(nextVerse).toHaveBeenCalledTimes(1)
+  })
+
+  it('suppresses arrows on a trigger whose popup is expanded', async () => {
+    wrapper = mountShortcuts({ togglePlay, nextVerse, prevVerse, toggleHelp })
+    await nextTick()
+
+    const trigger = document.createElement('button')
+    trigger.setAttribute('aria-expanded', 'true')
+    document.body.appendChild(trigger)
+    key('ArrowRight', trigger)
+    expect(nextVerse).not.toHaveBeenCalled()
+  })
 })

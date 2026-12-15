@@ -5,6 +5,18 @@ export default {
     reload: 'إعادة تحميل التطبيق',
     offline: 'أنت غير متصل بالإنترنت. قد لا تتوفر بعض الميزات.'
   },
+  themeNames: {
+    light: 'فاتح',
+    dark: 'داكن',
+    black: 'أسود',
+    sepia: 'سيبيا',
+    midnight: 'منتصف الليل',
+    nature: 'الطبيعة',
+    ocean: 'المحيط',
+    rose: 'وردي',
+    sunset: 'الغروب',
+    lavender: 'خزامى'
+  },
   header: {
     settings: 'الإعدادات',
     quickSettings: 'إعدادات سريعة',
@@ -28,6 +40,7 @@ export default {
     contentWidth: 'عرض المحتوى',
     jumpToJuz: 'الانتقال إلى جزء',
     selectJuz: 'اختيار جزء',
+    juzLabel: 'الجزء {n}',
     more: 'المزيد',
     listenMode: 'استماع',
     readMode: 'قراءة',
@@ -128,6 +141,7 @@ export default {
     noteSaved: 'تم حفظ الملاحظة',
     close: 'إغلاق',
     searchPlaceholder: 'ابحث عن سور أو أي آية في القرآن',
+    searchPlaceholderShort: 'ابحث في السور والآيات',
     searchQuery: 'استعلام البحث',
     closeSearch: 'إغلاق البحث',
     clearSearch: 'مسح البحث',
@@ -194,7 +208,9 @@ export default {
     rangeRepeatCount: 'عدد تكرار النطاق (أ-ب)',
     rangeRepeatCountHint: 'عدد مرات تشغيل النطاق أ-ب قبل متابعة التشغيل',
     repeatForever: 'تكرار بلا نهاية',
-    repeatTimes: 'تشغيل {n} مرات',
+    // Six forms (zero | one | two | few | many | other), see pluralRules in i18n/index.js.
+    repeatTimes:
+      'تشغيل {n} مرة | تشغيل مرة واحدة | تشغيل مرتين | تشغيل {n} مرات | تشغيل {n} مرة | تشغيل {n} مرة',
     repeatGap: 'مهلة بين التكرارات',
     repeatGapOff: 'بدون',
     uiLanguage: 'لغة التطبيق',
@@ -236,7 +252,9 @@ export default {
     downloadCancel: 'إلغاء التنزيل',
     downloaded: 'محفوظة دون اتصال (انقر للإزالة)',
     downloadFailed: 'فشل التنزيل. تحقق من اتصالك.',
-    surahsSaved: 'تم حفظ {count} سورة',
+    storageUsed: 'المساحة المستخدمة: {mb} ميغابايت',
+    surahsSaved:
+      'لا توجد سور محفوظة | سورة واحدة محفوظة | سورتان محفوظتان | {count} سور محفوظة | {count} سورة محفوظة | {count} سورة محفوظة',
     install: 'تثبيت التطبيق',
     version: 'الإصدار {version}',
     actionBookmark: 'علامة',

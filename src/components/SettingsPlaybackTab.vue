@@ -155,9 +155,9 @@ function onLanguageChange(code) {
       <span
         v-for="chip in extraTranslationChips"
         :key="chip.id"
-        class="inline-flex items-center gap-1 text-xs bg-surface border border-border rounded-full pl-2.5 pr-1 py-1 text-body"
+        class="inline-flex items-center gap-1 text-xs bg-surface border border-border rounded-full ps-2.5 pe-1 py-1 text-body"
       >
-        {{ chip.label }}
+        <span dir="auto">{{ chip.label }}</span>
         <button
           class="w-4 h-4 rounded-full flex items-center justify-center hover:bg-border text-muted cursor-pointer"
           :aria-label="'Remove ' + chip.label"
@@ -225,7 +225,7 @@ function onLanguageChange(code) {
           store[row.key] === n ? 'bg-primary text-white' : 'bg-surface text-body hover:bg-border'
         "
         :aria-pressed="store[row.key] === n"
-        :aria-label="n === 0 ? $t('settings.repeatForever') : $t('settings.repeatTimes', { n })"
+        :aria-label="n === 0 ? $t('settings.repeatForever') : $t('settings.repeatTimes', { n }, n)"
         @click="row.set(n)"
       >
         {{ n === 0 ? '∞' : n }}

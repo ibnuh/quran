@@ -61,6 +61,35 @@ describe('parseTajweed', () => {
   it('returns an empty array for empty input', () => {
     expect(parseTajweed('')).toEqual([])
   })
+
+  it('turns the ZWNJ before a waqf mark into a space, as in the plain text', () => {
+    // 2:255 as served by quran.com: "ٱلْقَيُّومُ\u200cۚ" vs plain "ٱلْقَيُّومُ ۚ".
+    const raw = 'ٱلْقَيُّومُ\u200cۚ لَا نَوْ<tajweed class=idgham_wo_ghunnah>مٌ\u200cۚ ل</tajweed>َّهُ'
+    const segs = parseTajweed(raw)
+    expect(segs.map(s => s.text).join('')).toBe('ٱلْقَيُّومُ ۚ لَا نَوْمٌ ۚ لَّهُ')
+    expect(segs.some(s => s.text.includes('\u200c'))).toBe(false)
+  })
+
+  it('keeps tags between the ZWNJ and the waqf mark', () => {
+    const segs = parseTajweed('بِهِۦ\u200c<tajweed class=slnt>ۚ</tajweed> قَالَ')
+    expect(segs).toEqual([
+      { text: 'بِهِۦ ', rule: null },
+      { text: 'ۚ', rule: 'slnt' },
+      { text: ' قَالَ', rule: null }
+    ])
+  })
+
+  it('leaves a ZWNJ that is not before a waqf mark alone', () => {
+    expect(parseTajweed('أ\u200cب')).toEqual([{ text: 'أ\u200cب', rule: null }])
+  })
+
+  it('keeps the word count: waqf marks attach to the previous tajweed word', () => {
+    const raw = 'ٱلْقَيُّومُ\u200cۚ لَا نَوْ<tajweed class=idgham_wo_ghunnah>مٌ\u200cۚ ل</tajweed>َّهُ'
+    const words = toTajweedWords(parseTajweed(raw))
+    const plain = toVerseTokens('ٱلْقَيُّومُ ۚ لَا نَوْمٌ ۚ لَّهُ')
+    expect(words).toHaveLength(plain.length)
+    expect(words.map(w => w.pieces.map(p => p.text).join(''))).toEqual(plain.map(t => t.display))
+  })
 })
 
 describe('toArabicDigits', () => {

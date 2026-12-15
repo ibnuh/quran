@@ -195,3 +195,62 @@ test('a query with no whole-Quran matches shows the empty state', async ({ page 
   await expect(page.getByText('No matches')).toBeVisible()
   await expect(page.getByTestId('quran-search-results')).toHaveCount(0)
 })
+
+test('the search input relies on the app clear button, not the native one', async ({ page }) => {
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const input = page.getByLabel('Search query')
+  await input.fill('kahf')
+  await expect(page.getByRole('button', { name: 'Clear search' })).toBeVisible()
+  // The native WebKit cancel button is hidden via CSS.
+  const nativeHidden = await page.evaluate(() =>
+    [...document.styleSheets].some(sheet => {
+      try {
+        return [...sheet.cssRules].some(
+          r =>
+            r.selectorText?.includes('::-webkit-search-cancel-button') && r.style.display === 'none'
+        )
+      } catch {
+        return false
+      }
+    })
+  )
+  expect(nativeHidden).toBe(true)
+})
+
+test('a narrow screen uses the short search placeholder', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  const input = page.getByLabel('Search query')
+  await expect(input).toHaveAttribute('placeholder', 'Search surahs or verses')
+  // scrollWidth ignores the placeholder, so measure its rendered text width.
+  const [textWidth, boxWidth] = await input.evaluate(el => {
+    const cs = getComputedStyle(el)
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
+    return [ctx.measureText(el.placeholder).width, el.clientWidth]
+  })
+  expect(textWidth).toBeLessThanOrEqual(boxWidth)
+})
+
+test('whole-Quran verse badges use body text for contrast', async ({ page }) => {
+  await page.route(/api\.quran\.com\/api\/v4\/search/, route =>
+    fulfillSearch(route, { results: [searchRow('18:9', 'the companions of the <em>cave</em>')] })
+  )
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.getByLabel('Search query').fill('cave')
+  const badge = page.getByTestId('quran-search-results').getByText('18:9', { exact: true })
+  await expect(badge).toBeVisible()
+  const [badgeColor, bodyColor] = await badge.evaluate(el => [
+    getComputedStyle(el).color,
+    getComputedStyle(document.documentElement).getPropertyValue('--color-body').trim()
+  ])
+  const probe = await page.evaluate(c => {
+    const d = document.createElement('div')
+    d.style.color = c
+    document.body.appendChild(d)
+    const v = getComputedStyle(d).color
+    d.remove()
+    return v
+  }, bodyColor)
+  expect(badgeColor).toBe(probe)
+})

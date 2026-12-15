@@ -147,7 +147,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
     @click="open"
   >
     <span class="min-w-0 flex-1 flex items-center gap-1.5 truncate">
-      <span class="truncate" :class="{ 'opacity-75': !selectedOption }">{{ selectedLabel }}</span>
+      <!-- dir="auto": Latin labels (surah, reciter names) keep their own order
+           inside the RTL UI, e.g. "1. Al-Faatiha" rather than "Al-Faatiha .1". -->
+      <span class="truncate" dir="auto" :class="{ 'opacity-75': !selectedOption }">{{
+        selectedLabel
+      }}</span>
       <span v-if="selectedBadge" class="ss-badge shrink-0" :title="selectedBadge">{{
         selectedBadge
       }}</span>
@@ -212,7 +216,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
               @mouseenter="highlightedIndex = i"
             >
               <span class="flex-1 min-w-0 flex items-center gap-2 truncate">
-                <span class="truncate">{{ opt[labelKey] }}</span>
+                <span class="truncate" dir="auto">{{ opt[labelKey] }}</span>
                 <span v-if="opt.badge" class="ss-badge shrink-0" :title="opt.badge">{{
                   opt.badge
                 }}</span>

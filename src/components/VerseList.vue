@@ -1,12 +1,14 @@
 <script setup>
-import { ref, watch, nextTick, onMounted } from 'vue'
+import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
 import { useFocusTrap } from '../composables/useFocusTrap.js'
 import VerseItem from './VerseItem.vue'
+import { settleScrollIntoView } from '../utils/settledScroll.js'
 
 const store = usePlayerStore()
 const listRef = ref(null)
 const panelRef = ref(null)
+const headerRef = ref(null)
 const emit = defineEmits(['close', 'select'])
 
 useFocusTrap(panelRef, { onEscape: () => emit('close'), autoFocus: false })
@@ -16,19 +18,26 @@ function selectVerse(i) {
   emit('close')
 }
 
+// Rows use content-visibility, so a single scrollIntoView lands on placeholder
+// heights and drifts in long surahs; settle until the active row stays in view.
+let cancelSettle = () => {}
 function scrollToActive(smooth = false) {
   if (!listRef.value) {
     return
   }
-  const active = listRef.value.querySelector('.verse-active')
-  if (active) {
-    active.scrollIntoView({ behavior: smooth ? 'smooth' : 'instant', block: 'start' })
-  }
+  cancelSettle()
+  cancelSettle = settleScrollIntoView(() => listRef.value?.querySelector('.verse-active'), {
+    smooth,
+    block: 'start',
+    // Clear the sticky header plus a little breathing room.
+    insetTop: (headerRef.value?.offsetHeight || 0) + 16
+  })
 }
 
 onMounted(() => {
   nextTick(() => scrollToActive())
 })
+onBeforeUnmount(() => cancelSettle())
 
 watch(
   () => store.currentVerseIndex,
@@ -56,10 +65,11 @@ watch(
       <div ref="panelRef" class="relative w-full sm:max-w-md lg:max-w-lg h-full shadow-2xl">
         <div class="bg-card h-full overflow-y-auto">
           <div
+            ref="headerRef"
             class="sticky top-0 bg-card z-10 flex items-center justify-between gap-3 px-4 pb-3 border-b border-border"
             style="padding-top: max(0.75rem, env(safe-area-inset-top, 0px))"
           >
-            <div class="min-w-0">
+            <div class="min-w-0 min-h-[2.375rem] flex flex-col justify-center">
               <h3 class="text-sm font-semibold text-muted uppercase tracking-wider">
                 {{ $t('panels.allVerses') }}
               </h3>
@@ -69,7 +79,7 @@ watch(
               </p>
             </div>
             <button
-              class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface transition-colors text-muted cursor-pointer shrink-0"
+              class="w-8 h-8 rounded-full flex items-center justify-center bg-surface hover:bg-border/60 hover:text-body transition-colors text-muted cursor-pointer shrink-0"
               :aria-label="$t('panels.closeVerses')"
               @click="emit('close')"
             >
@@ -89,7 +99,7 @@ watch(
               :translation="store.translationVerses[i]"
               :is-active="i === store.currentVerseIndex"
               :class="{ 'verse-active': i === store.currentVerseIndex }"
-              class="scroll-mt-16 verse-list-item"
+              class="verse-list-item"
               @select="selectVerse(i)"
             />
           </div>

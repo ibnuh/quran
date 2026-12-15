@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
 import { useFocusTrap } from '../composables/useFocusTrap.js'
 import { normalizeArabicForSearch } from '../utils/arabicText.js'
@@ -15,6 +15,19 @@ const panelRef = ref(null)
 const query = ref('')
 
 useFocusTrap(panelRef, { onEscape: () => emit('close') })
+
+// On narrow screens the full placeholder cannot fit (and Chrome will not
+// ellipsize a focused input's placeholder), so switch to a shorter one.
+const narrowQuery =
+  typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(max-width: 479px)')
+    : null
+const isNarrow = ref(!!narrowQuery?.matches)
+function onNarrowChange(e) {
+  isNarrow.value = e.matches
+}
+narrowQuery?.addEventListener?.('change', onNarrowChange)
+onBeforeUnmount(() => narrowQuery?.removeEventListener?.('change', onNarrowChange))
 
 const normalized = computed(() => query.value.trim().toLowerCase())
 
@@ -184,7 +197,7 @@ function clearQuery() {
         ref="panelRef"
         class="relative bg-card rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-border"
       >
-        <div class="flex items-center gap-2 px-4 border-b border-border">
+        <div class="search-bar flex items-center gap-2 px-4 border-b border-border">
           <svg
             class="shrink-0 text-muted"
             width="18"
@@ -204,8 +217,10 @@ function clearQuery() {
             autocomplete="off"
             autocorrect="off"
             spellcheck="false"
-            class="flex-1 bg-transparent py-3.5 text-sm text-body focus:outline-none min-w-0"
-            :placeholder="$t('panels.searchPlaceholder')"
+            class="search-input flex-1 bg-transparent py-3.5 text-sm text-body focus:outline-none min-w-0"
+            :placeholder="
+              isNarrow ? $t('panels.searchPlaceholderShort') : $t('panels.searchPlaceholder')
+            "
             :aria-label="$t('panels.searchQuery')"
           />
           <button
@@ -374,7 +389,7 @@ function clearQuery() {
               @click="pickVerse(v.index)"
             >
               <span
-                class="shrink-0 mt-0.5 w-7 h-7 rounded-full bg-accent/10 text-accent text-xs font-bold flex items-center justify-center"
+                class="shrink-0 mt-0.5 w-7 h-7 rounded-full bg-accent/15 text-body text-xs font-bold flex items-center justify-center"
                 >{{ v.number }}</span
               >
               <span
@@ -400,7 +415,7 @@ function clearQuery() {
               @click="pickQuranResult(r)"
             >
               <span
-                class="shrink-0 mt-0.5 min-w-7 h-7 px-1.5 rounded-full bg-accent/10 text-accent text-[0.65rem] font-bold flex items-center justify-center"
+                class="shrink-0 mt-0.5 min-w-7 h-7 px-1.5 rounded-full bg-accent/15 text-body text-[0.65rem] font-bold flex items-center justify-center"
                 dir="ltr"
                 >{{ r.verseKey }}</span
               >
@@ -470,6 +485,30 @@ function clearQuery() {
 </template>
 
 <style scoped>
+/* The app draws its own "Clear search" button; hide the native one. */
+.search-input::-webkit-search-cancel-button,
+.search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+/* A long placeholder ends in an ellipsis on narrow screens instead of being
+   cut mid-word. */
+.search-input,
+.search-input::placeholder {
+  text-overflow: ellipsis;
+}
+
+/* The global focus outline (offset outward) is clipped by the rounded,
+   overflow-hidden panel, so mark focus with an inset underline on the bar. */
+.search-input:focus-visible {
+  outline: none;
+}
+.search-bar:has(> .search-input:focus-visible) {
+  box-shadow: inset 0 -2px 0 var(--color-primary);
+}
+
 .search-row:hover {
   background: var(--color-surface);
 }

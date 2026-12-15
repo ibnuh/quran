@@ -39,7 +39,7 @@ test('bookmarks panel closes on backdrop click', async ({ page }) => {
 })
 
 test('bookmark badge shows no indicator when empty', async ({ page }) => {
-  const badge = page.locator('header button[aria-label="Show bookmarks"] .bg-accent')
+  const badge = page.locator('header button[aria-label="Show bookmarks"] .header-badge')
   await expect(badge).not.toBeVisible()
 })
 

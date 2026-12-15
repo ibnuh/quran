@@ -108,13 +108,15 @@ onBeforeUnmount(disarmClear)
       <div ref="panelRef" class="relative w-full sm:max-w-md lg:max-w-lg h-full shadow-2xl">
         <div class="bg-card h-full overflow-y-auto">
           <div
-            class="sticky top-0 bg-card z-10 flex items-center justify-between px-4 pb-3 border-b border-border"
+            class="sticky top-0 bg-card z-10 flex items-center justify-between gap-3 px-4 pb-3 border-b border-border"
             style="padding-top: max(0.75rem, env(safe-area-inset-top, 0px))"
           >
-            <h3 class="text-sm font-semibold text-muted uppercase tracking-wider">
-              {{ $t('panels.bookmarks') }}
-            </h3>
-            <div class="flex items-center gap-2">
+            <div class="min-w-0 min-h-[2.375rem] flex flex-col justify-center">
+              <h3 class="text-sm font-semibold text-muted uppercase tracking-wider">
+                {{ $t('panels.bookmarks') }}
+              </h3>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
               <button
                 v-if="store.bookmarks.length > 0"
                 class="text-xs cursor-pointer transition-colors px-2 py-1 rounded-lg"
@@ -128,7 +130,7 @@ onBeforeUnmount(disarmClear)
                 {{ clearArmed ? $t('panels.clearAllConfirm') : $t('panels.clearAll') }}
               </button>
               <button
-                class="w-8 h-8 rounded-full flex items-center justify-center hover:bg-surface transition-colors text-muted cursor-pointer"
+                class="w-8 h-8 rounded-full flex items-center justify-center bg-surface hover:bg-border/60 hover:text-body transition-colors text-muted cursor-pointer"
                 :aria-label="$t('panels.close')"
                 @click="emit('close')"
               >
@@ -148,8 +150,8 @@ onBeforeUnmount(disarmClear)
             <svg class="w-12 h-12 text-muted/30 mb-4" viewBox="0 0 24 24" fill="currentColor">
               <path d="M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z" />
             </svg>
-            <p class="text-sm text-muted/60">{{ $t('panels.noBookmarks') }}</p>
-            <p class="text-xs text-muted/40 mt-1">{{ $t('panels.noBookmarksHint') }}</p>
+            <p class="text-sm text-body">{{ $t('panels.noBookmarks') }}</p>
+            <p class="bookmarks-empty-hint text-xs mt-1">{{ $t('panels.noBookmarksHint') }}</p>
           </div>
 
           <ul v-else class="p-4 space-y-2 list-none m-0 panel-list-safe-area">
@@ -304,13 +306,21 @@ onBeforeUnmount(disarmClear)
   padding-inline-end: max(1rem, env(safe-area-inset-left, 0px));
 }
 
-/* On fine pointers, de-emphasize remove until hover so the card stays calm. */
+/* Muted alone dips below 4.5:1 on the card in the lighter themes (ocean, lavender,
+   rose, midnight); a touch of body color keeps the hint readable everywhere. */
+.bookmarks-empty-hint {
+  color: color-mix(in srgb, var(--color-muted) 70%, var(--color-body));
+}
+
+/* On fine pointers, de-emphasize remove until hover so the card stays calm.
+   Keyboard focus anywhere in the card (including the button itself) shows it. */
 @media (hover: hover) and (pointer: fine) {
   .bookmark-remove {
     opacity: 0;
   }
   .bookmark-card:hover .bookmark-remove,
-  .bookmark-card:focus-within .bookmark-remove {
+  .bookmark-card:focus-within .bookmark-remove,
+  .bookmark-remove:focus-visible {
     opacity: 1;
   }
 }

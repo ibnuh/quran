@@ -1,7 +1,8 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { usePlayerStore } from '../stores/player.js'
 import { fetchFootnote } from '../services/api.js'
+import { settleScrollIntoView } from '../utils/settledScroll.js'
 import VerseArabic from './VerseArabic.vue'
 import VerseActions from './VerseActions.vue'
 import FootnotePanel from './FootnotePanel.vue'
@@ -83,11 +84,15 @@ function selectFootnote(fn) {
   openFootnote.value = { id: fn.id, label: fn.label }
 }
 
+// Keep the active verse in the visible band between the fixed header and controls.
+// Rows use content-visibility, so a plain scrollIntoView lands on placeholder
+// heights and drifts in long surahs; settleScrollIntoView re-aligns until stable.
+let cancelSettle = () => {}
 function scrollToActive(smooth = true) {
-  const el = rowsRef.value?.querySelector('.reading-row-active')
-  if (el) {
-    el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'center' })
-  }
+  cancelSettle()
+  cancelSettle = settleScrollIntoView(() => rowsRef.value?.querySelector('.reading-row-active'), {
+    smooth
+  })
 }
 
 // Follow playback / navigation by keeping the active verse in view.
@@ -108,6 +113,7 @@ watch(
 watch(() => [store.currentTranslation, store.showFootnotes], closeFootnote)
 
 onMounted(() => nextTick(() => scrollToActive(false)))
+onBeforeUnmount(() => cancelSettle())
 </script>
 
 <template>

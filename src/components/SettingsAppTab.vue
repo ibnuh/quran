@@ -198,17 +198,18 @@ function resetSettings() {
   }
 }
 
-const storageText = ref('')
+// Megabytes as a string; translated in the template so it follows a UI language switch.
+const storageMb = ref('')
 async function updateStorage() {
   try {
     if (navigator.storage && navigator.storage.estimate) {
       const { usage } = await navigator.storage.estimate()
       if (usage != null) {
-        storageText.value = (usage / 1048576).toFixed(1) + ' MB used'
+        storageMb.value = (usage / 1048576).toFixed(1)
       }
     }
   } catch {
-    storageText.value = ''
+    storageMb.value = ''
   }
 }
 onMounted(updateStorage)
@@ -277,9 +278,9 @@ const savedSurahCount = computed(() => new Set(store.downloadedSurahs.map(d => d
     <p v-if="store.downloadError" class="text-xs text-red-500 text-center">
       {{ $t('settings.downloadFailed') }}
     </p>
-    <p v-if="storageText || store.downloadedSurahs.length" class="text-xs text-muted text-center">
-      {{ $t('settings.surahsSaved', { count: savedSurahCount })
-      }}<span v-if="storageText"> · {{ storageText }}</span>
+    <p v-if="storageMb || store.downloadedSurahs.length" class="text-xs text-muted text-center">
+      {{ $t('settings.surahsSaved', { count: savedSurahCount }, savedSurahCount)
+      }}<span v-if="storageMb"> · {{ $t('settings.storageUsed', { mb: storageMb }) }}</span>
     </p>
   </div>
 
@@ -301,7 +302,7 @@ const savedSurahCount = computed(() => new Set(store.downloadedSurahs.map(d => d
       class="px-3 py-2 bg-surface rounded-lg text-xs text-muted leading-relaxed"
     >
       <p class="font-medium text-body mb-1">{{ $t('settings.iosInstallTitle') }}</p>
-      <ol class="list-decimal list-inside space-y-0.5">
+      <ol class="list-decimal list-inside space-y-0.5" lang="en" dir="ltr">
         <li>Tap the <span class="font-medium">Share</span> button in Safari</li>
         <li>Scroll down and tap <span class="font-medium">Add to Home Screen</span></li>
         <li>Tap <span class="font-medium">Add</span></li>
@@ -345,14 +346,23 @@ const savedSurahCount = computed(() => new Set(store.downloadedSurahs.map(d => d
       {{ $t('settings.backupTitle') }}
     </h3>
     <p class="text-xs text-muted leading-relaxed">{{ $t('settings.backupHint') }}</p>
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+    <!-- One column: the drawer is at most 24rem wide, too narrow for two
+         translated labels side by side without wrapping. -->
+    <div class="grid grid-cols-1 gap-2">
       <button
         type="button"
         data-testid="backup-export"
         class="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-surface text-body text-sm hover:bg-border transition-colors cursor-pointer"
         @click="exportBackup"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <svg
+          class="shrink-0"
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+        >
           <path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z" />
         </svg>
         {{ $t('settings.exportBackup') }}
@@ -363,7 +373,14 @@ const savedSurahCount = computed(() => new Set(store.downloadedSurahs.map(d => d
         class="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-surface text-body text-sm hover:bg-border transition-colors cursor-pointer"
         @click="chooseImportFile"
       >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <svg
+          class="shrink-0"
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
+        >
           <path d="M5 20h14v-2H5v2zm0-10h4v6h6v-6h4l-7-7-7 7z" />
         </svg>
         {{ $t('settings.importBackup') }}
@@ -427,7 +444,9 @@ const savedSurahCount = computed(() => new Set(store.downloadedSurahs.map(d => d
 
   <div>
     <h3 class="text-sm font-semibold text-body mb-3">{{ $t('settings.about') }}</h3>
-    <p class="text-xs text-muted leading-relaxed mb-4">
+    <!-- English-only copy: isolate it as LTR so punctuation stays in place in
+         the Arabic/Urdu (RTL) UI. -->
+    <p class="text-xs text-muted leading-relaxed mb-4" lang="en" dir="ltr">
       I wanted a Quran player that felt clean and focused, something I could open and immediately
       start reading or listening. This app pairs each verse with its translation and highlights
       words in sync with the recitation, so you can follow along naturally.
@@ -472,7 +491,7 @@ const savedSurahCount = computed(() => new Set(store.downloadedSurahs.map(d => d
             d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"
           />
         </svg>
-        @ibnuhx
+        <span dir="ltr">@ibnuhx</span>
       </a>
     </div>
 
@@ -485,7 +504,7 @@ const savedSurahCount = computed(() => new Set(store.downloadedSurahs.map(d => d
         </svg>
         <span class="text-xs font-semibold text-body">Open Source</span>
       </div>
-      <p class="text-[0.65rem] text-muted leading-relaxed mb-2">
+      <p class="text-[0.65rem] text-muted leading-relaxed mb-2" lang="en" dir="ltr">
         This project is open source under the MIT License. Contributions, bug reports, and feature
         requests are welcome.
       </p>

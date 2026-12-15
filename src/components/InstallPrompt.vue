@@ -1,9 +1,14 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { PWA_INSTALL_DISMISSED_KEY } from '../config.js'
 import { safeLocalStorageGet, safeLocalStorageSet } from '../utils/storage.js'
+import { useFloatingNotice } from '../composables/useFloatingNotices.js'
 
 const show = ref(false)
+// Shares one slot with the other floating notices and stays out of the way
+// of open panels (it renders above their backdrops otherwise).
+const notice = useFloatingNotice('install')
+watch(show, want => notice.request(want))
 const DISMISSED_KEY = PWA_INSTALL_DISMISSED_KEY
 
 function isStandaloneDisplay() {
@@ -88,6 +93,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => {
+  notice.request(false)
   window.removeEventListener('appinstalled', onInstalled)
   window.removeEventListener('beforeinstallprompt', checkPrompt)
 })
@@ -96,7 +102,7 @@ onBeforeUnmount(() => {
 <template>
   <Transition name="install-toast">
     <div
-      v-if="show"
+      v-if="show && notice.isActive.value"
       class="fixed left-4 right-4 sm:left-auto sm:right-6 sm:w-80 z-30 bg-card border border-border rounded-xl shadow-2xl px-4 py-3 flex items-center gap-3"
       style="bottom: calc(var(--controls-height, 8rem) + 0.75rem)"
       role="status"

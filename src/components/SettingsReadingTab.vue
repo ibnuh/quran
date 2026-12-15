@@ -56,7 +56,6 @@ const store = usePlayerStore()
        glyphs, so the two cannot combine. Show it disabled, not hidden. -->
   <div class="space-y-3">
     <ToggleRow
-      label-class="text-sm text-body"
       :label="$t('settings.tajweed')"
       :hint="$t('settings.tajweedHint')"
       :model-value="store.tajweed"

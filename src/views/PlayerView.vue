@@ -1,5 +1,13 @@
 <script setup>
-import { computed, ref, onMounted, onBeforeUnmount, watch, defineAsyncComponent } from 'vue'
+import {
+  computed,
+  ref,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+  watchEffect,
+  defineAsyncComponent
+} from 'vue'
 import { usePlayerStore } from '../stores/player.js'
 import { useAudio } from '../composables/useAudio.js'
 import { useKeyboardShortcuts } from '../composables/useKeyboardShortcuts.js'
@@ -11,6 +19,7 @@ import { useAutoHideControls } from '../composables/useAutoHideControls.js'
 import { useMediaSession } from '../composables/useMediaSession.js'
 import { useWakeLock } from '../composables/useWakeLock.js'
 import { useMobileTip } from '../composables/useMobileTip.js'
+import { setOverlayOpen } from '../composables/useFloatingNotices.js'
 import { useDeepLink, useUrlSync } from '../composables/useDeepLink.js'
 import { useSleepTimer } from '../composables/useSleepTimer.js'
 import { useSeo } from '../composables/useSeo.js'
@@ -49,14 +58,24 @@ const isAnyPanelOpen = () =>
   showBookmarks.value ||
   showSearch.value ||
   showTafsir.value
+// Floating notices (mobile tip, feature announcement) step aside while any
+// panel is open instead of painting over its backdrop.
+watchEffect(() => setOverlayOpen('panel', isAnyPanelOpen()))
+onBeforeUnmount(() => setOverlayOpen('panel', false))
 
 // -- Layout refs --
 const isOnline = ref(navigator.onLine)
 const mainRef = ref(null)
 const headerRef = ref(null)
 const controlsRef = ref(null)
+const settingsBarRef = ref(null)
+const tipRef = ref(null)
 const headerHeight = ref(56)
 const controlsHeight = ref(140)
+// The desktop quick-settings bar hangs below the header (absolutely
+// positioned), so headerRef's height does not include it.
+const settingsBarHeight = ref(0)
+const tipHeight = ref(0)
 
 const activeThemeColors = computed(
   () => THEMES.find(t => t.id === resolveThemeId(store.theme))?.colors || THEMES[0].colors
@@ -162,6 +181,18 @@ function onPlayFromHere(i) {
 const { showMobileTip, tipMessage, tipAction, checkMobileTip, applyMobileTip, dismissMobileTip } =
   useMobileTip(store)
 
+// -- Main content insets --
+// The bar is added to both edges so a short, centred verse stays put when the
+// bar opens, grows (Display row) or collapses, while a long verse starts below it.
+// The tip reserves its own band at the top so it never covers the verse.
+const tipInset = computed(() => (showMobileTip.value && tipHeight.value ? tipHeight.value + 8 : 0))
+const mainPaddingTop = computed(
+  () => (headerHeight.value || 16) + settingsBarHeight.value + tipInset.value + 24
+)
+const mainPaddingBottom = computed(
+  () => Math.max(controlsHeight.value, 16) + settingsBarHeight.value
+)
+
 // -- Deep links (/2/255) --
 function jumpToAyah(ayah) {
   const idx = store.verses.findIndex(v => v.number === ayah)
@@ -266,7 +297,13 @@ function updateHeaderHeight() {
   if (controlsRef.value) {
     newControlsH = controlsRef.value.offsetHeight
   }
+  const newBarH = settingsBarRef.value?.offsetHeight || 0
+  const newTipH = tipRef.value?.offsetHeight || 0
   requestAnimationFrame(() => {
+    settingsBarHeight.value = newBarH
+    if (newTipH) {
+      tipHeight.value = newTipH
+    }
     if (newHeaderH !== headerHeight.value) {
       headerHeight.value = newHeaderH
       document.documentElement.style.setProperty('--header-height', newHeaderH + 'px')
@@ -364,6 +401,26 @@ onMounted(async () => {
   if (controlsRef.value) {
     headerObserver.observe(controlsRef.value)
   }
+  if (settingsBarRef.value) {
+    headerObserver.observe(settingsBarRef.value)
+  }
+  if (tipRef.value) {
+    headerObserver.observe(tipRef.value)
+  }
+  updateHeaderHeight()
+})
+
+// The tip mounts and unmounts with its transition; keep its height measured.
+watch(tipRef, (el, prev) => {
+  if (!headerObserver) {
+    return
+  }
+  if (prev) {
+    headerObserver.unobserve(prev)
+  }
+  if (el) {
+    headerObserver.observe(el)
+  }
   updateHeaderHeight()
 })
 
@@ -424,7 +481,7 @@ watch(
         @toggle-search="showSearch = !showSearch"
         @select-juz="handleGoToJuz"
       />
-      <div class="absolute top-full left-0 right-0 pointer-events-none">
+      <div ref="settingsBarRef" class="absolute top-full left-0 right-0 pointer-events-none">
         <SettingsBar :visible="showSettingsBar" @collapse="showSettingsBar = false" />
       </div>
     </div>
@@ -434,10 +491,10 @@ watch(
       class="h-full flex flex-col overflow-y-auto overflow-x-hidden scrollable cursor-pointer max-w-full"
       :style="{
         transition: 'padding-top 0.3s cubic-bezier(0.25, 1, 0.5, 1)',
-        paddingTop: (headerHeight || 16) + 24 + 'px',
+        paddingTop: mainPaddingTop + 'px',
         paddingLeft: 'max(1rem, env(safe-area-inset-left, 0px))',
         paddingRight: 'max(1rem, env(safe-area-inset-right, 0px))',
-        paddingBottom: Math.max(controlsHeight, 16) + 'px',
+        paddingBottom: mainPaddingBottom + 'px',
         // Center the verse when it fits, but fall back to top-aligned and scrollable
         // when it is taller than the viewport so long ayahs are never clipped.
         justifyContent: 'safe center'
@@ -541,8 +598,9 @@ watch(
     <Transition name="tip">
       <div
         v-if="showMobileTip"
-        class="fixed left-4 right-4 z-30 flex items-center gap-3 bg-card border border-border rounded-xl shadow-xl px-4 py-3 md:hidden"
-        :style="{ top: headerHeight + 8 + 'px' }"
+        ref="tipRef"
+        class="mobile-tip fixed left-4 right-4 z-30 flex items-center gap-3 bg-card border border-border rounded-xl shadow-xl px-4 py-3 md:hidden"
+        :style="{ top: headerHeight + settingsBarHeight + 8 + 'px' }"
       >
         <svg
           class="shrink-0 text-primary"

@@ -1,8 +1,14 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { STORAGE_KEY, FOOTNOTES_ANNOUNCED_KEY } from '../config.js'
+import { useFloatingNotice } from '../composables/useFloatingNotices.js'
 
 const show = ref(false)
+// This card is mounted outside the player's stacking context, so it would paint
+// over open panels and their backdrops. The shared slot hides it while a panel
+// is open and keeps it from stacking with the mobile tip.
+const notice = useFloatingNotice('footnotes')
+watch(show, want => notice.request(want))
 
 function isReturningUser() {
   try {
@@ -41,14 +47,15 @@ onMounted(() => {
     }
   }, 1200)
 })
+
+onBeforeUnmount(() => notice.request(false))
 </script>
 
 <template>
   <Transition name="feature-toast">
     <div
-      v-if="show"
-      class="fixed left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-40 bg-card border border-border rounded-xl shadow-2xl px-4 py-3.5 flex items-start gap-3"
-      style="top: calc(var(--header-height, 4.5rem) + 4.75rem)"
+      v-if="show && notice.isActive.value"
+      class="feature-card fixed left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-40 bg-card border border-border rounded-xl shadow-2xl px-4 py-3.5 flex items-start gap-3"
       role="status"
       :aria-label="$t('feature.footnotesTitle')"
     >
@@ -77,7 +84,7 @@ onMounted(() => {
       </div>
       <button
         type="button"
-        class="shrink-0 text-muted cursor-pointer p-1 -mt-0.5 -mr-1"
+        class="shrink-0 text-muted cursor-pointer p-1 -mt-0.5 -me-1"
         :aria-label="$t('feature.dismiss')"
         @click="dismiss"
       >
@@ -92,6 +99,17 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* Phones: sit just above the player controls, where a centred verse leaves
+   room, instead of over the verse. Wider screens: top corner, below the bars. */
+.feature-card {
+  bottom: calc(var(--controls-height, 8rem) + 0.75rem);
+}
+@media (min-width: 640px) {
+  .feature-card {
+    top: calc(var(--header-height, 4.5rem) + 4.75rem);
+    bottom: auto;
+  }
+}
 .feature-toast-enter-active,
 .feature-toast-leave-active {
   transition:

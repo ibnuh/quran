@@ -48,7 +48,7 @@ test('bookmarks persist across page reload', async ({ page }) => {
   // Reload - bookmarks survive reload
   await page.reload()
   await waitForSurahLoad(page)
-  const badge = page.locator('header button[aria-label="Show bookmarks"] .bg-accent')
+  const badge = page.locator('header button[aria-label="Show bookmarks"] .header-badge')
   await expect(badge).toHaveText('1')
 })
 
