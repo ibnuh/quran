@@ -233,14 +233,20 @@ export const preferencesActions = {
   },
 
   // `storage` event: another tab saved preferences. Only the lists are
-  // merged; this tab does not write back, so tabs never ping-pong. Ignored
-  // while an import awaits its reload, and when the blob was removed
-  // (settings reset or cleared site data in another tab).
+  // merged; this tab does not write back, so tabs never ping-pong. The event
+  // is only a trigger: its payload may be older than what this tab has since
+  // read and written, so the current blob is merged instead. Ignored while
+  // an import awaits its reload, and when the blob was removed (settings
+  // reset or cleared site data in another tab).
   syncPreferencesFromStorage(event) {
     if (event?.key !== STORAGE_KEY || this.importPending) {
       return
     }
-    mergeStored(this, event.newValue)
+    try {
+      mergeStored(this, localStorage.getItem(STORAGE_KEY))
+    } catch {
+      // Storage unavailable.
+    }
   },
 
   // Versioned backup of bookmarks and preferences for the Export action.

@@ -374,10 +374,7 @@ describe('response shape validation', () => {
           code: 200,
           data: [
             {
-              ayahs: [
-                { numberInSurah: 1, text: null },
-                { numberInSurah: 2, text: 'ذَٰلِكَ' }
-              ]
+              ayahs: [{ numberInSurah: 1, text: null }, { numberInSurah: 2, text: 'ذَٰلِكَ' }, null]
             },
             { ayahs: [{ numberInSurah: 1, text: 42 }, null] }
           ]
@@ -387,7 +384,8 @@ describe('response shape validation', () => {
     const out = await fetchSurahText(nextSurah(), 'en.itani')
     expect(out.verses).toEqual([
       { number: 1, text: '' },
-      { number: 2, text: 'ذَٰلِكَ' }
+      { number: 2, text: 'ذَٰلِكَ' },
+      { number: undefined, text: '' }
     ])
     expect(out.translationVerses).toEqual([
       { number: 1, text: '' },
@@ -402,7 +400,8 @@ describe('response shape validation', () => {
         jsonResponse({
           verses: [
             { verse_number: 1, text_uthmani: undefined, translations: [{ text: 'A' }] },
-            { verse_number: 2, text_uthmani: 'نص', translations: [] }
+            { verse_number: 2, text_uthmani: 'نص', translations: [] },
+            null
           ]
         })
       )
@@ -410,9 +409,10 @@ describe('response shape validation', () => {
     const out = await fetchSurahTextQuranCom(nextSurah(), 20)
     expect(out.verses).toEqual([
       { number: 1, text: '' },
-      { number: 2, text: 'نص' }
+      { number: 2, text: 'نص' },
+      { number: undefined, text: '' }
     ])
-    expect(out.translationVerses.map(v => v.text)).toEqual(['A', ''])
+    expect(out.translationVerses.map(v => v.text)).toEqual(['A', '', ''])
   })
 
   it('drops translation editions without an identifier', async () => {

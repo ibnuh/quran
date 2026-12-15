@@ -239,15 +239,35 @@ describe('storage events', () => {
   it('ignores other keys, a removed blob, unreadable JSON and newer versions', () => {
     const b = openTab()
     const before = JSON.stringify(b.bookmarks)
-    b.syncPreferencesFromStorage({ key: 'other', newValue: '{"bookmarks":[]}' })
-    b.syncPreferencesFromStorage({ key: STORAGE_KEY, newValue: null })
+    const put = (key, value) => {
+      if (value === null) {
+        localStorage.removeItem(key)
+      } else {
+        localStorage.setItem(key, value)
+      }
+      b.syncPreferencesFromStorage({ key, newValue: value })
+    }
+    put('other', '{"bookmarks":[]}')
     b.syncPreferencesFromStorage({ key: null, newValue: null })
-    b.syncPreferencesFromStorage({ key: STORAGE_KEY, newValue: '{not json' })
-    b.syncPreferencesFromStorage({
-      key: STORAGE_KEY,
-      newValue: JSON.stringify({ version: PREFS_VERSION + 1, bookmarks: [] })
-    })
+    put(STORAGE_KEY, '{not json')
+    put(STORAGE_KEY, JSON.stringify({ version: PREFS_VERSION + 1, bookmarks: [] }))
+    put(STORAGE_KEY, null)
     expect(JSON.stringify(b.bookmarks)).toBe(before)
+  })
+
+  it('does not apply a late event whose payload is older than what this tab saved', () => {
+    const a = openTab()
+    const b = openTab()
+    addBookmark(a, bookmark(2, 3))
+    const v1 = localStorage.getItem(STORAGE_KEY)
+    // b saves (merging v1) and removes, adds and annotates before a's
+    // event with the v1 payload arrives.
+    b.removeBookmark(indexOf(b, 1, 0))
+    addBookmark(b, bookmark(3, 4))
+    b.setBookmarkNote(indexOf(b, 2, 3), 'Late')
+    b.syncPreferencesFromStorage({ key: STORAGE_KEY, newValue: v1 })
+    expect(keys(b.bookmarks)).toEqual(['2-3', '3-4'])
+    expect(b.bookmarks[0].note).toBe('Late')
   })
 
   it('does not write anything in response to an event', () => {

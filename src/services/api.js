@@ -308,10 +308,10 @@ export async function fetchSurahText(surahNumber, translationId, signal) {
     // copy, share, and search use the original text.
     verses: arabicData.ayahs.map(a => {
       let text = verseText(a?.text)
-      if (stripBismillah && a.numberInSurah === 1) {
+      if (stripBismillah && a?.numberInSurah === 1) {
         text = stripBismillahFromVerse(text)
       }
-      return { number: a.numberInSurah, text }
+      return { number: a?.numberInSurah, text }
     }),
     translationVerses: translationData.ayahs.map(a => ({
       number: a?.numberInSurah,
@@ -338,7 +338,7 @@ export async function fetchSurahAudio(cdnReciterId, chapterNumber, signal) {
 
   const verseTimings = mapVerseTimings(file.verse_timings)
   if (!verseTimings) {
-    throw new ApiError('invalid', 'Verse timings are out of order')
+    throw new ApiError('invalid', 'Malformed verse timing in the middle of the surah')
   }
   const duration = isTime(file.duration)
     ? file.duration
@@ -538,15 +538,15 @@ export async function fetchSurahTextQuranCom(surahNumber, translationId, signal)
     // Canonical code points preserved; display substitution happens at render time.
     verses: data.verses.map(v => {
       let text = verseText(v?.text_uthmani)
-      if (stripBismillah && v.verse_number === 1) {
+      if (stripBismillah && v?.verse_number === 1) {
         text = stripBismillahFromVerse(text)
       }
-      return { number: v.verse_number, text }
+      return { number: v?.verse_number, text }
     }),
     translationVerses: data.verses.map(v => {
-      const parsed = parseTranslationText(v.translations?.[0]?.text || '')
+      const parsed = parseTranslationText(v?.translations?.[0]?.text || '')
       return {
-        number: v.verse_number,
+        number: v?.verse_number,
         text: parsed.text,
         segments: parsed.segments,
         footnotes: parsed.footnotes
