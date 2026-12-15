@@ -15,8 +15,12 @@ export const RELOAD_GUARD_MS = 10 * 60 * 1000
 
 // Playback counts as stopped only after this long without "playing": the
 // player pauses between repeats (up to 5 s, REPEAT_GAP_OPTIONS in config.js)
-// and briefly between verse files.
-export const PLAYBACK_QUIET_MS = 6000
+// and briefly between verse files, and background tabs run timers late.
+export const PLAYBACK_QUIET_MS = 10_000
+
+// How often src/main.js samples the playback state to remember when audio
+// was last playing.
+export const PLAYBACK_SAMPLE_MS = 1000
 
 // Messages browsers and Vite use for a dynamic import or preload that failed,
 // plus vue-router's error when a prevented preload error resolved to nothing.
@@ -77,14 +81,14 @@ export function decideStaleChunkAction({ online, build, marker, now, lastPlaying
 }
 
 /**
- * Starting value for lastPlayingAt from navigator.mediaSession.playbackState
- * (kept in step with the player by useMediaSession). "paused" may be a pause
- * between repeats, so it counts as just playing and the quiet period has to
- * pass first. "none" (nothing played yet) or no Media Session support counts
- * as idle.
+ * lastPlayingAt at the moment of a failure: now when
+ * navigator.mediaSession.playbackState (kept in step with the player by
+ * useMediaSession) is "playing", otherwise the last time the sampler saw it
+ * playing (null if never). Without Media Session support this is always null,
+ * so the page counts as idle.
  */
-export function initialLastPlayingAt(playbackState, now) {
-  return playbackState === 'playing' || playbackState === 'paused' ? now : null
+export function initialLastPlayingAt(playbackState, now, lastSeenPlayingAt) {
+  return playbackState === 'playing' ? now : (lastSeenPlayingAt ?? null)
 }
 
 /**

@@ -13,6 +13,7 @@ import {
 import './assets/styles/main.css'
 import { shouldAnnounceServiceWorkerUpdate } from './utils/swAudio.js'
 import {
+  PLAYBACK_SAMPLE_MS,
   STALE_RELOAD_KEY,
   decideStaleChunkAction,
   initialLastPlayingAt,
@@ -28,11 +29,23 @@ import {
 // build (sessionStorage marker), and never while audio plays. During playback
 // the reload waits until playback has stayed stopped for a few seconds; until
 // then the failed panel simply does not open. The player state comes from
-// navigator.mediaSession.playbackState, which useMediaSession keeps in step.
+// navigator.mediaSession.playbackState, which useMediaSession keeps in step;
+// a browser without Media Session counts as idle.
 let staleRecovery = null
+let lastSeenPlayingAt = null
 
 function playbackState() {
   return navigator.mediaSession?.playbackState
+}
+
+// Remember when audio last played, so a failure during a pause between
+// repeats still waits for the quiet period.
+if (navigator.mediaSession) {
+  setInterval(() => {
+    if (playbackState() === 'playing') {
+      lastSeenPlayingAt = Date.now()
+    }
+  }, PLAYBACK_SAMPLE_MS)
 }
 
 function readReloadMarker() {
@@ -93,7 +106,7 @@ function onStaleChunk(url) {
     return shouldSuppressError(staleRecovery.action, playing)
   }
   const now = Date.now()
-  const lastPlayingAt = initialLastPlayingAt(playbackState(), now)
+  const lastPlayingAt = initialLastPlayingAt(playbackState(), now, lastSeenPlayingAt)
   const action = decideStaleChunkAction({
     online: navigator.onLine !== false,
     build: __APP_VERSION__,

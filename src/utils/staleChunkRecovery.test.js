@@ -63,14 +63,26 @@ describe('decideStaleChunkAction', () => {
 })
 
 describe('initialLastPlayingAt', () => {
-  it('treats playing and paused as just playing', () => {
-    expect(initialLastPlayingAt('playing', NOW)).toBe(NOW)
-    expect(initialLastPlayingAt('paused', NOW)).toBe(NOW)
+  it('is now while playing', () => {
+    expect(initialLastPlayingAt('playing', NOW, null)).toBe(NOW)
+    expect(initialLastPlayingAt('playing', NOW, NOW - 60_000)).toBe(NOW)
   })
 
-  it('treats none and unsupported as idle', () => {
-    expect(initialLastPlayingAt('none', NOW)).toBeNull()
-    expect(initialLastPlayingAt(undefined, NOW)).toBeNull()
+  it('is the last time playback was seen when paused (e.g. a repeat gap)', () => {
+    const seen = NOW - 2000
+    expect(initialLastPlayingAt('paused', NOW, seen)).toBe(seen)
+    expect(decideStaleChunkAction({ ...base, lastPlayingAt: seen })).toBe('defer')
+  })
+
+  it('is idle when nothing has played or Media Session is unsupported', () => {
+    expect(initialLastPlayingAt('paused', NOW, null)).toBeNull()
+    expect(initialLastPlayingAt('none', NOW, undefined)).toBeNull()
+    expect(initialLastPlayingAt(undefined, NOW, null)).toBeNull()
+  })
+
+  it('reloads at once after a long pause', () => {
+    const lastPlayingAt = initialLastPlayingAt('paused', NOW, NOW - 5 * 60_000)
+    expect(decideStaleChunkAction({ ...base, lastPlayingAt })).toBe('reload')
   })
 })
 
