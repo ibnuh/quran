@@ -3,7 +3,7 @@
 //
 // Run after `npm run build`: `npm run size`. Dependency-free; uses node:zlib.
 //
-// Budgets are gzip bytes, set roughly 10-15% above the sizes measured when the
+// Budgets are gzip bytes, set a little above the sizes measured when the
 // budget was last reviewed (see "Bundle size budgets" in README.md). When a
 // change legitimately grows the bundle, re-measure and raise the number in the
 // same PR so the increase is visible in review.
