@@ -1,1 +1,14 @@
-/* /index.html 200
+# Single-page-app routes. public/404.html exists, so Cloudflare Pages answers
+# unknown paths with it and a real 404 status. Only the app's deep links
+# (/2, /2/255, ...) start with a digit, so rewrite those to the app shell.
+# The target must be "/" (a rewrite to /index.html turns into a 308 to /).
+# These rules win over real files: never ship a file whose path starts with a digit.
+/1* / 200
+/2* / 200
+/3* / 200
+/4* / 200
+/5* / 200
+/6* / 200
+/7* / 200
+/8* / 200
+/9* / 200
