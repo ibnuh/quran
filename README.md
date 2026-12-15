@@ -83,11 +83,11 @@ CI runs `npm run size` after the build. [`scripts/check-bundle-size.js`](scripts
 
 | Budget | What it covers | Limit (gzip) | Measured |
 | --- | --- | --- | --- |
-| `totalJs` | all JS chunks, including lazy panels and locales | 184 kB | 174.5 kB |
+| `totalJs` | all JS chunks, including lazy panels and locales | 184 kB | 176.0 kB |
 | `totalCss` | all CSS files | 17.5 kB | 16.3 kB |
-| `entryJs` | the `index-*.js` entry chunk, which blocks first render | 84 kB | 79.0 kB |
+| `entryJs` | the `index-*.js` entry chunk, which blocks first render | 84 kB | 80.5 kB |
 
-Limits sit only about 5-8% above the measured sizes, so expect to revisit them before long. When a change grows the bundle on purpose, re-run the check and raise the limit in the same PR so reviewers see it.
+Limits sit only about 4-8% above the measured sizes, so expect to revisit them before long. When a change grows the bundle on purpose, re-run the check and raise the limit in the same PR so reviewers see it.
 
 ### Production smoke tests
 
