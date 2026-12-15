@@ -80,11 +80,14 @@ describe('fetchJsonDeduped abort isolation (via fetchSurahText)', () => {
 describe('fetchWithRetry per-attempt timeout (via fetchSurahText)', () => {
   beforeEach(() => {
     vi.useFakeTimers()
+    // No backoff jitter, so the retry fires after exactly RETRY_DELAY.
+    vi.spyOn(Math, 'random').mockReturnValue(0)
   })
 
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   // Simulates a stalled response: never settles unless the fetch signal aborts.

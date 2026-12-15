@@ -3,8 +3,22 @@ import { execSync } from 'child_process'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { NAVIGATE_FALLBACK_DENYLIST } from './src/utils/navigationFallback.js'
 
-const commitHash = execSync('git rev-parse --short HEAD').toString().trim()
+// Short commit hash for __APP_VERSION__ and /version.json. Outside a git
+// checkout fall back to the commit Cloudflare Pages builds, then to 'dev'.
+function resolveCommitHash() {
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim()
+  } catch {
+    const sha = process.env.CF_PAGES_COMMIT_SHA
+    return sha ? sha.slice(0, 7) : 'dev'
+  }
+}
+
+const commitHash = resolveCommitHash()
 
 const SITE_ORIGIN = 'https://quran.ibnuhx.com'
 
@@ -17,6 +31,21 @@ function sitemapPlugin() {
       const body = urls.map(u => `  <url><loc>${SITE_ORIGIN}${u}</loc></url>`).join('\n')
       const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${body}\n</urlset>\n`
       this.emitFile({ type: 'asset', fileName: 'sitemap.xml', source: xml })
+    }
+  }
+}
+
+// Emit /version.json ({"commit": "<short hash>"}) so a post-deploy check can
+// tell which commit is live. Not precached (json is outside globPatterns).
+function versionFilePlugin() {
+  return {
+    name: 'version-file',
+    generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: JSON.stringify({ commit: commitHash })
+      })
     }
   }
 }
@@ -59,8 +88,12 @@ export default defineConfig({
     vue(),
     tailwindcss(),
     sitemapPlugin(),
+    versionFilePlugin(),
     VitePWA({
       registerType: 'prompt',
+      // The globPatterns below already pick up the icons; adding the manifest
+      // icons as well listed each of them twice in the precache.
+      includeManifestIcons: false,
       workbox: {
         // Stay on the old worker until the user accepts the update toast.
         // skipWaiting:true + clientsClaim caused silent mid-session takeovers that
@@ -68,7 +101,15 @@ export default defineConfig({
         skipWaiting: false,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
-        globPatterns: ['**/*.{js,css,html,woff2,png,svg,ico}'],
+        // jpeg: the author photo in Settings > App > About.
+        globPatterns: ['**/*.{js,css,html,woff2,png,svg,ico,jpeg}'],
+        // og-image.* is only fetched by social-media crawlers; 404.html is the
+        // static page for unknown files and is never part of the app.
+        globIgnores: ['og-image.*', '404.html'],
+        // Files (anything whose last path segment has an extension, e.g.
+        // /sitemap.xml, /robots.txt, /version.json, /404.html) must reach the
+        // network instead of getting the app shell.
+        navigateFallbackDenylist: NAVIGATE_FALLBACK_DENYLIST,
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -138,7 +179,19 @@ export default defineConfig({
             handler: 'NetworkOnly'
           },
           {
-            // quran.com text, translations, tajweed, and tafsir.
+            // Tafsir and translation footnotes: one entry per ayah or note, so
+            // keep them apart from the surah text, tajweed and Mushaf data in
+            // quran-com-api, which offline reading depends on.
+            urlPattern: /^https:\/\/api\.quran\.com\/api\/v4\/(tafsirs|foot_notes)\/.*/i,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'quran-com-commentary',
+              expiration: { maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 },
+              networkTimeoutSeconds: 10
+            }
+          },
+          {
+            // quran.com text, translations, tajweed and Mushaf data.
             urlPattern: /^https:\/\/api\.quran\.com\/.*/i,
             handler: 'NetworkFirst',
             options: {
@@ -185,6 +238,8 @@ export default defineConfig({
         theme_color: '#1a6b4b',
         background_color: '#f8f6f1',
         display: 'standalone',
+        // Stable identity for the installed app, independent of start_url.
+        id: '/',
         start_url: '/',
         categories: ['education', 'lifestyle'],
         lang: 'en',

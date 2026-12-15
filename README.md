@@ -103,7 +103,14 @@ node scripts/check-deploy.mjs https://quran.ibnuhx.com <full commit sha> [--time
 
 ## Deployment
 
-Built for Cloudflare Pages. Includes `_redirects` for SPA routing and `_headers` for security/caching.
+Built for Cloudflare Pages as static files only (no Pages Functions). Three files in `public/` configure the hosting; local dev, the unit tests and the end-to-end suite never exercise them, so check changes on the branch's preview deployment.
+
+- `404.html` turns off Pages' single-page-app fallback. Unknown paths, including missing files under `/assets/`, get this page with a real `404` status and `Cache-Control: no-store`, so a tab running an old build can never cache HTML as a JavaScript chunk.
+- `_redirects` rewrites (`200`) every path that starts with a digit (`/2`, `/2/255`) to the app shell at `/`. The target is `/` because a rewrite to `/index.html` turns into a `308` redirect. The rules take precedence over real files, so do not ship a public file whose path starts with a digit (`404.html` is the exception: Pages still uses it for not-found responses, only a direct request for `/404.html` gets the app shell). `/` and `/?surah=36` are served by `index.html` directly. Digit-leading paths that are not valid routes (`/999`, `/2abc`) still get the shell with a 200 and the app's own not-found view.
+- `_headers` sets the security headers and caching:
+  - A Content-Security-Policy that allows the one inline script in `index.html` (the theme bootstrap) by its `sha256` hash. Changing that script means updating the hash; `src/csp.test.js` fails until they match.
+  - `Cross-Origin-Opener-Policy`, `Permissions-Policy` (denies features the app never uses), HSTS, `nosniff`, framing denied.
+  - Hashed `/assets/*` files are immutable for a year, `/icons/*` cache for a week, root images and favicons for a day. `sw.js`, `workbox-*.js` and the manifest are never cached so updates are picked up.
 
 **Build settings:**
 - Build command: `npm run build`
