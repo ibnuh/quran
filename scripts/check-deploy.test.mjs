@@ -81,10 +81,17 @@ test('checkManifest requires 200', () => {
   assert.equal(checkManifest(response(404)).length, 1)
 })
 
-test('checkMissingAsset warns only on an HTML fallback', () => {
+test('checkMissingAsset requires a 404 that is not immutable', () => {
   const path = '/assets/missing.js'
-  assert.equal(checkMissingAsset(path, response(200, { 'content-type': 'text/html' })).length, 1)
   assert.deepEqual(checkMissingAsset(path, response(404, { 'content-type': 'text/html' })), [])
+  assert.equal(checkMissingAsset(path, response(200, { 'content-type': 'text/html' })).length, 1)
+  assert.equal(
+    checkMissingAsset(
+      path,
+      response(404, { 'cache-control': 'public, max-age=31536000, immutable' })
+    ).length,
+    1
+  )
 })
 
 test('parseArgs validates usage and reads options', () => {

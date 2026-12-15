@@ -7,8 +7,9 @@
 // 1. Polls <origin>/version.json (written by the build as {"commit":"<short hash>"})
 //    until its commit is a prefix of the given SHA, or times out (default 600 s).
 // 2. Checks the live response headers of /, /sw.js and /manifest.webmanifest.
-// 3. Warns (does not fail) when a missing /assets/ file is answered with the
-//    SPA's index.html instead of a 404.
+// 3. Checks that a missing /assets/ file is answered with a 404 that is not
+//    cacheable, never with the app's index.html: a tab still running an older
+//    build must not receive (and cache) HTML in place of a JavaScript chunk.
 //
 // Plain Node (>= 22), no dependencies. Importing this module has no side
 // effects; the pure helpers below are exported for scripts/check-deploy.test.mjs.
@@ -92,11 +93,18 @@ export function checkManifest(response) {
     : [`/manifest.webmanifest answered ${response.status}, expected 200`]
 }
 
-/** Warnings for a path under /assets/ that cannot exist. */
+/** Failures for a path under /assets/ that cannot exist. */
 export function checkMissingAsset(path, response) {
-  return response.status === 200 && mediaType(response) === 'text/html'
-    ? [`${path} answered 200 text/html (SPA fallback) instead of a 404`]
-    : []
+  const failures = []
+  if (response.status !== 404) {
+    failures.push(`${path} answered ${response.status}, expected 404 for a missing asset`)
+  }
+  if (/\bimmutable\b/i.test(header(response, 'cache-control'))) {
+    failures.push(
+      `${path} cache-control is "${header(response, 'cache-control')}", a missing asset must not be immutable`
+    )
+  }
+  return failures
 }
 
 export function parseArgs(argv) {
@@ -188,13 +196,11 @@ async function main() {
   const { origin } = args
   const missingAsset = `/assets/check-deploy-missing-${Date.now()}.js`
   const failures = []
-  const warnings = []
   const checks = [
     ['/', checkRoot, failures],
     ['/sw.js', checkServiceWorker, failures],
     ['/manifest.webmanifest', checkManifest, failures],
-    // Not fatal yet: the hosting rules that 404 missing assets are still rolling out.
-    [missingAsset, response => checkMissingAsset(missingAsset, response), warnings]
+    [missingAsset, response => checkMissingAsset(missingAsset, response), failures]
   ]
 
   for (const [path, check, sink] of checks) {
@@ -207,13 +213,10 @@ async function main() {
       result = [`${path} request failed: ${error.message}`]
     }
     sink.push(...result)
-    const label = !result.length ? 'ok  ' : sink === warnings ? 'WARN' : 'FAIL'
+    const label = result.length ? 'FAIL' : 'ok  '
     console.log(`${label} ${path}`)
   }
 
-  for (const warning of warnings) {
-    console.log(`::warning::${warning}`)
-  }
   if (failures.length) {
     console.error(`\nDeploy check failed:\n${failures.map(f => `  - ${f}`).join('\n')}`)
     process.exit(1)

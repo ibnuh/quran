@@ -95,7 +95,7 @@ Limits sit only about 5-8% above the measured sizes, so expect to revisit them b
 
 ### Deploy check
 
-After every push to `main`, the [Deploy check](.github/workflows/deploy-check.yml) workflow runs [`scripts/check-deploy.mjs`](scripts/check-deploy.mjs). It polls `/version.json` on production until it serves the pushed commit (failing after 10 minutes and naming the commit still live), then checks that `/` is served as HTML with the CSP, HSTS and `nosniff` headers, that `/sw.js` is JavaScript with `no-store` caching and that `/manifest.webmanifest` answers. It also warns when a missing file under `/assets/` falls back to `index.html`. Run it by hand with:
+After every push to `main`, the [Deploy check](.github/workflows/deploy-check.yml) workflow runs [`scripts/check-deploy.mjs`](scripts/check-deploy.mjs). It polls `/version.json` on production until it serves the pushed commit (failing after 10 minutes and naming the commit still live), then checks that `/` is served as HTML with the CSP, HSTS and `nosniff` headers, that `/sw.js` is JavaScript with `no-store` caching and that `/manifest.webmanifest` answers. It also fails when a missing file under `/assets/` is not answered with a 404, or is cacheable as immutable. Run it by hand with:
 
 ```bash
 node scripts/check-deploy.mjs https://quran.ibnuhx.com <full commit sha> [--timeout=<seconds>]
