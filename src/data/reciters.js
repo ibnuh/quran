@@ -177,7 +177,9 @@ export default [
     id: 'minshawi-mujawwad',
     name: 'Minshawy (Mujawwad)',
     cdnId: null,
-    cloudId: 'ar.minshawimujawwad',
+    // No cloudId: alquran.cloud's ar.minshawimujawwad edition serves the
+    // murattal files (byte-identical to ar.minshawi), not the mujawwad.
+    cloudId: null,
     everyAyah: 'Minshawy_Mujawwad_192kbps'
   },
   {
