@@ -2,43 +2,21 @@
 // downloads (their manifests, cached audio files and reconciliation). The
 // lists themselves are persisted preferences (settingsSchema.js).
 
-import { getCachedSurah, forgetCachedSurah } from '../../services/api.js'
+import { forgetCachedSurah } from '../../services/api.js'
 import { downloadableVerseUrls } from '../../services/audioSources.js'
 import {
   saveDownloadedAudio,
   saveDownloadManifest,
-  readDownloadManifest,
   deleteDownload,
   deleteDownloadedAudio,
   isDownloadComplete,
-  manifestAudioUrls,
   requestPersistentStorage
 } from '../../utils/offlineDownloads.js'
 import { MAX_NOTE_LENGTH } from '../../utils/bookmarks.js'
-import { AUDIO_RUNTIME_CACHE_NAMES, filterAllowedAudioUrls } from '../../config.js'
+import { filterAllowedAudioUrls } from '../../config.js'
 import SURAHS from '../../data/surahs.js'
 
 let downloadAbortController = null
-
-// Evict the given MP3 URLs from every runtime audio cache so removing a
-// download actually frees storage instead of only forgetting the prefs entry.
-async function deleteUrlsFromAudioCaches(urls) {
-  if (typeof caches === 'undefined' || !urls.length) {
-    return
-  }
-  for (const cacheName of AUDIO_RUNTIME_CACHE_NAMES) {
-    try {
-      const cache = await caches.open(cacheName)
-      for (const url of urls) {
-        // ignoreVary: Workbox may store responses with Vary headers that
-        // would otherwise prevent an exact-URL match from deleting.
-        await cache.delete(url, { ignoreVary: true })
-      }
-    } catch {
-      // Cache delete is best-effort (private mode, missing Cache API).
-    }
-  }
-}
 
 export const libraryState = () => ({
   downloadingSurah: null,
@@ -174,7 +152,8 @@ export const libraryActions = {
       )
       this.downloadProgress = { current: 0, total: urls.length }
       for (const url of urls) {
-        // no-store tells the service worker to keep this out of the runtime cache.
+        // no-store: skip the HTTP cache so the full file is fetched and stored.
+        // The service worker never stores streamed audio (see vite.config.js).
         const res = await fetch(url, { signal, cache: 'no-store' })
         if (!res.ok) {
           throw new Error(`Download failed (HTTP ${res.status})`)
@@ -188,8 +167,6 @@ export const libraryActions = {
         this.downloadProgress = { current: this.downloadProgress.current + 1, total: urls.length }
       }
       await saveDownloadManifest(reciter, num, manifest)
-      // Streaming may have cached these too; the download cache now owns them.
-      await deleteUrlsFromAudioCaches([...new Set([...loadedUrls, ...urls])])
       // The download stored other URLs than the ones streaming: play the
       // stored ones from now on, so the surah also plays offline without a
       // reload, and drop the in-memory surah cache so a later load reads the
@@ -258,30 +235,10 @@ export const libraryActions = {
       d => !(d.reciter === reciter && d.surah === num)
     )
     this.savePreferences()
-    // Collect the MP3 URLs this download owns: from its manifest, plus live
-    // state when the removed surah is the loaded one and the in-memory surah
-    // cache (downloads made before the download cache existed). URLs are
-    // reciter-specific, so entries for other reciters are untouched.
-    const manifest = await readDownloadManifest(reciter, num)
+    // Deletes the manifest and every audio file it lists from the download
+    // cache. Nothing else holds the files: the service worker never stores
+    // streamed audio, and the app deletes the runtime caches older builds
+    // filled (clearAudioRuntimeCaches at boot).
     await deleteDownload(reciter, num)
-    const urls = new Set(manifestAudioUrls(manifest))
-    if (this.currentSurahNum === num) {
-      if (this.audioUrl) {
-        urls.add(this.audioUrl)
-      }
-      for (const url of this.audioUrls) {
-        urls.add(url)
-      }
-    }
-    const cached = getCachedSurah(num, this.currentTranslation, reciter)
-    if (cached) {
-      if (cached.audioUrl) {
-        urls.add(cached.audioUrl)
-      }
-      for (const url of cached.audioUrls || []) {
-        urls.add(url)
-      }
-    }
-    await deleteUrlsFromAudioCaches(filterAllowedAudioUrls([...urls]))
   }
 }

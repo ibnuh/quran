@@ -85,3 +85,88 @@ test('service worker registers, activates and controls the page', async ({ page,
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
   await expectVerseText(page)
 })
+
+// The <audio> elements make no-cors requests, so the service worker only ever
+// sees opaque audio responses. Cached, those replayed as empty 206s ("bytes
+// 0--1/0") and the element failed with a Format error. The audio routes must
+// never store streamed audio nor serve their runtime caches, while still
+// serving explicit offline downloads, sliced for Range requests.
+test('service worker never caches streamed audio but serves offline downloads', async ({
+  page,
+  context,
+  pageErrors
+}) => {
+  const fullSurahUrl = 'https://download.quranicaudio.com/smoke/stream.mp3'
+  const verseUrl = 'https://cdn.islamic.network/quran/audio/128/ar.smoke/1.mp3'
+  const downloadedUrl = 'https://download.quranicaudio.com/smoke/downloaded.mp3'
+  // Registered after mockApi, so these take precedence over its .mp3 abort.
+  await context.route(
+    /^https:\/\/(download\.quranicaudio\.com\/smoke|cdn\.islamic\.network\/quran\/audio\/128\/ar\.smoke)\//,
+    route =>
+      route.fulfill({
+        status: 200,
+        contentType: 'audio/mpeg',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: 'from-network'
+      })
+  )
+  await page.goto('/1')
+  await expectVerseText(page)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true)
+
+  const result = await page.evaluate(
+    async ({ fullSurahUrl, verseUrl, downloadedUrl }) => {
+      // An entry an older worker left in the runtime cache must not be served.
+      const runtime = await caches.open('quran-audio-files')
+      await runtime.put(fullSurahUrl, new Response('stale-runtime-entry'))
+      const streamed = await (await fetch(fullSurahUrl)).text()
+
+      await runtime.delete(fullSurahUrl)
+
+      // Streamed (opaque) responses must not be stored anywhere.
+      await fetch(fullSurahUrl, { mode: 'no-cors' })
+      await fetch(verseUrl, { mode: 'no-cors' })
+      // The worker stores asynchronously after responding: give it a moment.
+      await new Promise(resolve => setTimeout(resolve, 500))
+      const stored = []
+      for (const url of [fullSurahUrl, verseUrl]) {
+        if (await caches.match(url, { ignoreVary: true })) {
+          stored.push(url)
+        }
+      }
+
+      // An offline download is served from its own cache and sliced for Range.
+      const body = Array.from({ length: 100 }, (_, i) => String(i % 10)).join('')
+      const downloads = await caches.open('quran-audio-downloads')
+      await downloads.put(
+        downloadedUrl,
+        new Response(body, { headers: { 'Content-Type': 'audio/mpeg' } })
+      )
+      const whole = await fetch(downloadedUrl)
+      const ranged = await fetch(downloadedUrl, { headers: { Range: 'bytes=10-19' } })
+      return {
+        streamed,
+        stored,
+        whole: { status: whole.status, text: await whole.text() },
+        ranged: {
+          status: ranged.status,
+          contentRange: ranged.headers.get('Content-Range'),
+          text: await ranged.text()
+        },
+        body
+      }
+    },
+    { fullSurahUrl, verseUrl, downloadedUrl }
+  )
+
+  expect(result.streamed).toBe('from-network')
+  expect(result.stored).toEqual([])
+  expect(result.whole).toEqual({ status: 200, text: result.body })
+  expect(result.ranged).toEqual({
+    status: 206,
+    contentRange: 'bytes 10-19/100',
+    text: result.body.slice(10, 20)
+  })
+})
