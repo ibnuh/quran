@@ -109,6 +109,7 @@ Built for Cloudflare Pages as static files only (no Pages Functions). Three file
 - `_redirects` rewrites (`200`) every path that starts with a digit (`/2`, `/2/255`) to the app shell at `/`. The target is `/` because a rewrite to `/index.html` turns into a `308` redirect. The rules take precedence over real files, so do not ship a public file whose path starts with a digit (`404.html` is the exception: Pages still uses it for not-found responses, only a direct request for `/404.html` gets the app shell). `/` and `/?surah=36` are served by `index.html` directly. Digit-leading paths that are not valid routes (`/999`, `/2abc`) still get the shell with a 200 and the app's own not-found view.
 - `_headers` sets the security headers and caching:
   - A Content-Security-Policy that allows the one inline script in `index.html` (the theme bootstrap) by its `sha256` hash. Changing that script means updating the hash; `src/csp.test.js` fails until they match.
+  - The policy also allows Cloudflare Web Analytics (enabled in the Pages dashboard): the beacon script from `static.cloudflareinsights.com` and its reports to `cloudflareinsights.com`.
   - `Cross-Origin-Opener-Policy`, `Permissions-Policy` (denies features the app never uses), HSTS, `nosniff`, framing denied.
   - Hashed `/assets/*` files are immutable for a year, `/icons/*` cache for a week, root images and favicons for a day. `sw.js`, `workbox-*.js` and the manifest are never cached so updates are picked up.
 
