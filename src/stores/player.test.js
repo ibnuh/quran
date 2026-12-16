@@ -420,124 +420,98 @@ describe('offline downloads per reciter', () => {
     expect(store.downloadedSurahs).toEqual([{ reciter: 'sudais', surah: 36 }])
   })
 
-  // Stub the Cache API and record which URLs get deleted per cache name.
-  function stubCaches() {
-    const deleted = {}
-    vi.stubGlobal('caches', {
-      async open(name) {
-        deleted[name] = deleted[name] || []
-        return {
-          async put() {},
-          async delete(url) {
-            deleted[name].push(url)
-            return true
-          }
-        }
-      }
-    })
-    return deleted
+  const RUNTIME_CACHES = ['quran-audio-files', 'quran-verse-audio-files']
+
+  // Seed a finished download (audio files plus manifest) in the download cache.
+  async function seedDownload(fake, reciter, surah, manifest) {
+    const cache = await fake.open('quran-audio-downloads')
+    const urls = manifest.playbackMode === 'full' ? [manifest.audioUrl] : manifest.audioUrls
+    for (const url of urls) {
+      await cache.put(url, new Response('mp3'))
+    }
+    await cache.put(downloadManifestUrl(reciter, surah), new Response(JSON.stringify(manifest)))
   }
 
-  it('deletes the full-surah MP3 from both audio runtime caches on remove', async () => {
-    const deleted = stubCaches()
-    const store = usePlayerStore()
+  it('deletes a full-surah download from the download cache on remove', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
     const url = 'https://download.quranicaudio.com/quran/mock/036.mp3'
+    const sudaisUrl = 'https://download.quranicaudio.com/quran/sudais/036.mp3'
+    await seedDownload(fake, 'alafasy', 36, { playbackMode: 'full', audioUrl: url })
+    await seedDownload(fake, 'sudais', 36, { playbackMode: 'full', audioUrl: sudaisUrl })
+    const store = usePlayerStore()
     store.currentSurahNum = 36
     store.currentReciter = 'alafasy'
     store.playbackMode = 'full'
     store.audioUrl = url
-    store.downloadedSurahs = [{ reciter: 'alafasy', surah: 36 }]
+    store.downloadedSurahs = [
+      { reciter: 'alafasy', surah: 36 },
+      { reciter: 'sudais', surah: 36 }
+    ]
 
     await store.removeDownload(36)
 
-    expect(store.downloadedSurahs).toEqual([])
-    expect(deleted['quran-audio-files']).toEqual([url])
-    expect(deleted['quran-verse-audio-files']).toEqual([url])
+    expect(store.downloadedSurahs).toEqual([{ reciter: 'sudais', surah: 36 }])
+    // Only the other reciter's download of the same surah is left.
+    expect(fake.urls('quran-audio-downloads')).toEqual([
+      sudaisUrl,
+      downloadManifestUrl('sudais', 36)
+    ])
   })
 
-  it('deletes every per-verse MP3 from the audio runtime caches on remove', async () => {
-    const deleted = stubCaches()
-    const store = usePlayerStore()
+  it('deletes every per-verse file of a download on remove', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
     const urls = [
-      'https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3',
-      'https://cdn.islamic.network/quran/audio/128/ar.alafasy/2.mp3'
+      'https://everyayah.com/data/Alafasy_128kbps/001001.mp3',
+      'https://everyayah.com/data/Alafasy_128kbps/001002.mp3'
     ]
+    await seedDownload(fake, 'alafasy', 1, { playbackMode: 'verse', audioUrls: urls })
+    const store = usePlayerStore()
     store.currentSurahNum = 1
     store.currentReciter = 'alafasy'
-    store.playbackMode = 'verse'
-    store.audioUrls = urls
     store.downloadedSurahs = [{ reciter: 'alafasy', surah: 1 }]
 
     await store.removeDownload(1)
 
-    expect(deleted['quran-audio-files']).toEqual(urls)
-    expect(deleted['quran-verse-audio-files']).toEqual(urls)
+    expect(fake.urls('quran-audio-downloads')).toEqual([])
   })
 
-  it('falls back to the surah cache for URLs when another surah is loaded', async () => {
-    const deleted = stubCaches()
+  it('never opens the legacy audio runtime caches on remove', async () => {
+    // The service worker no longer stores streamed audio there; opening them
+    // would recreate caches the app deletes at boot.
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    const url = 'https://download.quranicaudio.com/quran/mock/037.mp3'
+    await seedDownload(fake, 'alafasy', 37, { playbackMode: 'full', audioUrl: url })
     const store = usePlayerStore()
-    const url = 'https://download.quranicaudio.com/quran/mock/036.mp3'
-    cacheSurah(36, store.currentTranslation, 'alafasy', {
-      verses: [],
-      translationVerses: [],
-      playbackMode: 'full',
-      audioUrl: url,
-      audioDurationMs: 1000,
-      verseTimings: [],
-      audioUrls: []
-    })
-    store.currentSurahNum = 2
-    store.currentReciter = 'alafasy'
-    store.downloadedSurahs = [{ reciter: 'alafasy', surah: 36 }]
-
-    await store.removeDownload(36)
-
-    expect(store.downloadedSurahs).toEqual([])
-    expect(deleted['quran-audio-files']).toEqual([url])
-    expect(deleted['quran-verse-audio-files']).toEqual([url])
-  })
-
-  it('does not delete cached audio that belongs to another reciter', async () => {
-    const deleted = stubCaches()
-    const store = usePlayerStore()
-    // The loaded audio belongs to sudais; removing the alafasy download for the
-    // same surah must not purge it.
     store.currentSurahNum = 37
     store.currentReciter = 'alafasy'
     store.playbackMode = 'full'
-    store.audioUrl = null
-    cacheSurah(37, store.currentTranslation, 'sudais', {
-      verses: [],
-      translationVerses: [],
-      playbackMode: 'full',
-      audioUrl: 'https://download.quranicaudio.com/quran/sudais/037.mp3',
-      audioDurationMs: 1000,
-      verseTimings: [],
-      audioUrls: []
-    })
+    store.audioUrl = url
     store.downloadedSurahs = [{ reciter: 'alafasy', surah: 37 }]
 
     await store.removeDownload(37)
 
-    expect(store.downloadedSurahs).toEqual([])
-    expect(deleted['quran-audio-files'] || []).toEqual([])
-    expect(deleted['quran-verse-audio-files'] || []).toEqual([])
+    for (const name of RUNTIME_CACHES) {
+      expect(await fake.has(name)).toBe(false)
+    }
   })
 
-  it('skips cache deletion for non-allowlisted URLs', async () => {
-    const deleted = stubCaches()
+  it('skips cache deletion for non-allowlisted URLs in a manifest', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    const evil = 'https://evil.example.com/038.mp3'
+    await seedDownload(fake, 'alafasy', 38, { playbackMode: 'full', audioUrl: evil })
     const store = usePlayerStore()
     store.currentSurahNum = 38
     store.currentReciter = 'alafasy'
-    store.playbackMode = 'full'
-    store.audioUrl = 'https://evil.example.com/038.mp3'
     store.downloadedSurahs = [{ reciter: 'alafasy', surah: 38 }]
 
     await store.removeDownload(38)
 
     expect(store.downloadedSurahs).toEqual([])
-    expect(deleted['quran-audio-files'] || []).toEqual([])
+    expect(fake.urls('quran-audio-downloads')).toEqual([evil])
   })
 
   it('still removes the prefs entry when the Cache API is unavailable', async () => {
@@ -835,10 +809,6 @@ describe('offline download cache', () => {
   it('stores each file once in the download cache, with a text and timing manifest', async () => {
     const fake = createFakeCacheStorage()
     vi.stubGlobal('caches', fake)
-    // Streaming already cached the first verse; the download must take it over.
-    const runtime = await fake.open('quran-verse-audio-files')
-    await runtime.put(VERSE_URLS[0], new Response('old'))
-    await runtime.put(DOWNLOAD_URLS[1], new Response('old'))
     const persist = vi.fn(async () => true)
     vi.stubGlobal('navigator', { ...navigator, storage: { persist } })
     const fetchMock = vi.fn(async () => new Response('mp3'))
@@ -857,8 +827,9 @@ describe('offline download cache', () => {
       ...DOWNLOAD_URLS,
       downloadManifestUrl('alafasy', 1)
     ])
-    expect(fake.urls('quran-verse-audio-files')).toEqual([])
-    expect(fake.urls('quran-audio-files')).toEqual([])
+    // Nothing touches the legacy runtime audio caches (deleted at boot).
+    expect(await fake.has('quran-verse-audio-files')).toBe(false)
+    expect(await fake.has('quran-audio-files')).toBe(false)
     const manifest = await readDownloadManifest('alafasy', 1)
     expect(manifest).toMatchObject({
       translation: store.currentTranslation,

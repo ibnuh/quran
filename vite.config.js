@@ -50,18 +50,26 @@ function versionFilePlugin() {
   }
 }
 
-// Workbox plugin for the two audio routes. Explicit offline downloads live in
-// their own cache (AUDIO_DOWNLOAD_CACHE_NAME in src/config.js) with no expiry,
-// so serve them before the runtime cache. Download fetches use cache: 'no-store'
-// and are kept out of the runtime cache so each file is stored once.
+// Workbox plugin for the two audio routes. The routes exist only to serve
+// explicit offline downloads (AUDIO_DOWNLOAD_CACHE_NAME in src/config.js, a
+// no-expiry cache the page fills with full 200 responses from a CORS fetch);
+// RangeRequestsPlugin then slices those for the media element's Range requests.
+// Streamed audio is never stored and the route's own runtime cache is never
+// read: the <audio> elements make no-cors requests, so every response is
+// opaque (status 0), and an opaque body reads as empty, so slicing a cached
+// one answered 206 "bytes 0--1/0" and the element failed with a Format error.
+// Do not re-enable runtime caching unless the requests are CORS-mode, and never
+// add a crossorigin attribute to the audio elements: cdn.islamic.network sends
+// no CORS headers. The runtime cache names are kept in AUDIO_RUNTIME_CACHE_NAMES
+// only so the app can delete caches older builds left behind.
 // This object is stringified into the service worker: keep it self-contained.
 const audioDownloadsPlugin = {
-  cachedResponseWillBeUsed: async ({ request, cachedResponse }) =>
+  cachedResponseWillBeUsed: async ({ request }) =>
     (await caches.match(request.url, {
       cacheName: 'quran-audio-downloads',
       ignoreVary: true
-    })) || cachedResponse,
-  cacheWillUpdate: async ({ request, response }) => (request.cache === 'no-store' ? null : response)
+    })) || null,
+  cacheWillUpdate: async () => null
 }
 
 export default defineConfig({
@@ -202,13 +210,14 @@ export default defineConfig({
           },
           {
             // Full-surah MP3s (qurancdn and mp3quran) and the verse.quran.com mirror.
+            // CacheFirst with a cache that stays empty: on a miss it still asks
+            // audioDownloadsPlugin, which swaps in an offline download, and
+            // otherwise goes to the network without storing the response.
             urlPattern:
               /^https:\/\/(download\.quranicaudio\.com|verses\.quran\.com|cdn\.mp3quran\.net)\/.*/i,
             handler: 'CacheFirst',
             options: {
               cacheName: 'quran-audio-files',
-              cacheableResponse: { statuses: [0, 200, 206] },
-              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 },
               // Plugins run in key order: downloads must be swapped in before
               // RangeRequestsPlugin slices the response for a Range request.
               plugins: [audioDownloadsPlugin],
@@ -222,8 +231,6 @@ export default defineConfig({
             handler: 'CacheFirst',
             options: {
               cacheName: 'quran-verse-audio-files',
-              cacheableResponse: { statuses: [0, 200, 206] },
-              expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 30 },
               plugins: [audioDownloadsPlugin],
               rangeRequests: true
             }

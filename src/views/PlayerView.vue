@@ -354,14 +354,15 @@ onBeforeUnmount(() => {
 useSeo(store)
 
 onMounted(async () => {
-  // If we just accepted a PWA update, drop stale audio runtime caches again in
-  // case the previous SW still served them during activation. Explicit
-  // downloads live in their own cache and survive this.
+  // Delete the audio runtime caches older builds filled with opaque responses
+  // that could not be replayed (see vite.config.js). The service worker no
+  // longer reads or writes them, so this only reclaims storage: run it on every
+  // boot, without waiting, for users who got the new worker without the update
+  // toast. Explicit downloads live in their own cache and survive this.
   try {
     const { consumeSwJustUpdated, clearAudioRuntimeCaches } = await import('../utils/swAudio.js')
-    if (consumeSwJustUpdated()) {
-      await clearAudioRuntimeCaches()
-    }
+    consumeSwJustUpdated()
+    void clearAudioRuntimeCaches()
   } catch {
     // ignore
   }
