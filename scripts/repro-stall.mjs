@@ -11,6 +11,7 @@
  * source) or shows the "Playback failed" state with Retry.
  *
  * Usage: BASE_URL=http://127.0.0.1:4189 STALL_PORT=4191 node scripts/repro-stall.mjs
+ * STALL_ALL=1 stalls mp3quran and everyayah too (WATCH_MS=180000 recommended).
  * Needs openssl (for a throwaway self-signed certificate). Service workers are
  * blocked. Exit code 1 when the player is still stuck at the end.
  */
@@ -26,6 +27,11 @@ const PORT = Number(process.env.STALL_PORT || 4191)
 const STALL_BYTES = Number(process.env.STALL_BYTES || 250000)
 const WATCH_MS = Number(process.env.WATCH_MS || 60000)
 const SURAH = 36
+// STALL_ALL=1 stalls every audio host (no fallback left): the player must end
+// in the failed state with Retry.
+const HOSTS = process.env.STALL_ALL
+  ? ['download.quranicaudio.com', 'cdn.mp3quran.net', 'everyayah.com']
+  : ['download.quranicaudio.com']
 const REAL_URL = `https://download.quranicaudio.com/qdc/mishari_al_afasy/murattal/${SURAH}.mp3`
 const STORE = `document.querySelector('#app').__vue_app__.config.globalProperties.$pinia._s.get('player')`
 
@@ -89,7 +95,7 @@ await new Promise(r => server.listen(PORT, '127.0.0.1', r))
 const browser = await chromium.launch({
   args: [
     '--autoplay-policy=no-user-gesture-required',
-    `--host-resolver-rules=MAP download.quranicaudio.com 127.0.0.1:${PORT}`,
+    `--host-resolver-rules=${HOSTS.map(h => `MAP ${h} 127.0.0.1:${PORT}`).join(', ')}`,
     '--ignore-certificate-errors'
   ]
 })
@@ -123,7 +129,7 @@ const probe = () =>
     const live = window.__audios.filter(x => !x.paused)
     return {
       label: document.querySelector('button.play-btn')?.getAttribute('aria-label'),
-      failed: !!Array.from(document.querySelectorAll('button')).find(b => /retry/i.test(b.getAttribute('aria-label') || '')),
+      failed: !!document.querySelector('.audio-play-failed'),
       src: live.map(x => (x.currentSrc || '').replace(/^https?:\\/\\//, '').slice(0, 60)),
       time: live.map(x => Math.round(x.currentTime * 10) / 10),
       fallbacks: ${STORE}.audioFallbacksTried
@@ -153,7 +159,7 @@ try {
   while (Date.now() - t1 < WATCH_MS) {
     await page.waitForTimeout(2000)
     state = await probe()
-    const playingElsewhere = state.src.some(s => !s.startsWith('download.quranicaudio.com'))
+    const playingElsewhere = state.src.some(s => !HOSTS.some(h => s.startsWith(h)))
     if (playingElsewhere || state.failed) {
       ok = true
       console.log(`left the stall after ${Math.round((Date.now() - t1) / 1000)} s`)
@@ -161,6 +167,12 @@ try {
     }
   }
   console.log(`${ok ? 'PASS' : 'FAIL'} stall`, JSON.stringify(state))
+  if (state?.failed) {
+    // Record what Retry does once every source has failed.
+    await page.locator('.audio-play-failed button').first().click()
+    await page.waitForTimeout(5000)
+    console.log('after Retry (5 s)', JSON.stringify(await probe()))
+  }
   if (!ok || process.env.VERBOSE) {
     console.log(
       logs

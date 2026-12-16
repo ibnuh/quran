@@ -27,7 +27,7 @@ async function state(page) {
       reciter: st.currentReciter,
       label: document.querySelector('button.play-btn')?.getAttribute('aria-label'),
       times: window.__audios.filter(x => !x.paused).map(x => x.currentTime),
-      failed: !!Array.from(document.querySelectorAll('button')).find(b => /retry/i.test(b.getAttribute('aria-label') || ''))
+      failed: !!document.querySelector('.audio-play-failed')
     }
   })()`)
   await page.waitForTimeout(1500)
