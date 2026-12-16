@@ -37,6 +37,7 @@ export function useAudio() {
   let activeSeekTargetMs = null
   let seekSettleTimer = null
   let loadTimeoutTimer = null
+  let stallTimer = null
   let playIntentId = 0
   // Temporarily mute while a mid-file seek is pending so t=0 never audibly flashes.
   let muteUntilSeek = false
@@ -44,6 +45,21 @@ export function useAudio() {
   let fadeGain = 1
   const MUTE_SEEK_THRESHOLD_MS = 250
   const LOAD_TIMEOUT_MS = 20000
+  // A source that stops sending bytes mid-file (after the load timeout is
+  // disarmed) only produces waiting/stalled; give up on it after this long
+  // without progress.
+  const STALL_TIMEOUT_MS = 25000
+  // Last-resort blob reload (loadViaBlob): only for files small enough to hold
+  // in memory, never for an autoplay rejection, and never for longer than this.
+  // 25 MB is about 26 min at 128 kbps: every per-verse file and most surahs fit,
+  // the long surahs (up to ~143 MB) do not. Duration-based estimates assume
+  // 128 kbps; the response's Content-Length is checked as well.
+  const BLOB_MAX_BYTES = 25 * 1024 * 1024
+  const BLOB_ASSUMED_BYTES_PER_SEC = 16000
+  const BLOB_FETCH_TIMEOUT_MS = 15000
+  let blobFetchController = null
+  // Name of the last play() rejection (NotAllowedError = autoplay policy).
+  let lastPlayRejection = null
   // Called as cb(url, { reason, wantsPlayback }) when the current source cannot
   // be played (stall, decode or network error). wantsPlayback is false when the
   // source was only being preloaded. Returns true when the caller switched to
@@ -75,11 +91,20 @@ export function useAudio() {
 
   function nextPlayIntent() {
     playIntentId += 1
+    abortBlobFetch()
     return playIntentId
   }
 
   function cancelPendingPlay() {
     playIntentId += 1
+    abortBlobFetch()
+  }
+
+  function abortBlobFetch() {
+    if (blobFetchController) {
+      blobFetchController.abort()
+      blobFetchController = null
+    }
   }
 
   function isCurrentPlayIntent(intent) {
@@ -206,24 +231,65 @@ export function useAudio() {
 
   function armLoadTimeout() {
     clearLoadTimeout()
+    clearStallWatchdog()
     loadTimeoutTimer = setTimeout(() => {
+      loadTimeoutTimer = null
       if (!isLoading.value && pendingSeekMs == null && activeSeekTargetMs == null) {
         return
       }
       dbg('load timeout')
-      const wantsPlayback = playAtDepth > 0 || isPlaying.value
-      markPlayFailed('timeout')
-      isLoading.value = false
-      isSeeking.value = false
-      clearSeekState()
-      try {
-        audio.pause()
-      } catch {
-        // ignore
-      }
-      isPlaying.value = false
-      trySourceFallback(currentSourceUrl, 'timeout', wantsPlayback)
+      giveUpOnSource('timeout', playAtDepth > 0 || isPlaying.value)
     }, LOAD_TIMEOUT_MS)
+  }
+
+  // Stop waiting on the current source: show the failed state (Retry) and let
+  // the caller switch to another source when one is left.
+  function giveUpOnSource(reason, wantsPlayback) {
+    markPlayFailed(reason)
+    isLoading.value = false
+    isSeeking.value = false
+    clearSeekState()
+    clearStallWatchdog()
+    try {
+      audio.pause()
+    } catch {
+      // ignore
+    }
+    isPlaying.value = false
+    trySourceFallback(currentSourceUrl, reason, wantsPlayback)
+  }
+
+  function clearStallWatchdog() {
+    clearTimeout(stallTimer)
+    stallTimer = null
+  }
+
+  // Armed by waiting/stalled while the element is meant to be playing. Fires
+  // only when the playhead has not moved at all since then: Chromium also
+  // fires stalled while it plays on happily from the buffer. A pause, a new
+  // load (which has its own timeout) or playback resuming disarms it, and
+  // while offline the offline handling owns recovery, so it keeps waiting.
+  function armStallWatchdog(el) {
+    if (stallTimer || loadTimeoutTimer || el !== audio || el.paused) {
+      return
+    }
+    const fromTime = el.currentTime
+    stallTimer = setTimeout(() => {
+      stallTimer = null
+      if (el !== audio || el.paused || el.ended) {
+        return
+      }
+      const moved = Math.abs(el.currentTime - fromTime) > 0.25
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      if (moved || offline) {
+        if (el.readyState < 3) {
+          armStallWatchdog(el)
+        }
+        return
+      }
+      dbg('stall timeout', { currentTime: el.currentTime, readyState: el.readyState })
+      giveUpOnSource('stall', true)
+    }, STALL_TIMEOUT_MS)
   }
 
   function clearSeekState() {
@@ -405,24 +471,37 @@ export function useAudio() {
     el.addEventListener('waiting', () => {
       if (el === audio) {
         isLoading.value = true
+        armStallWatchdog(el)
       }
     })
 
     el.addEventListener('stalled', () => {
       if (el === audio) {
         isLoading.value = true
+        armStallWatchdog(el)
       }
     })
 
     el.addEventListener('seeking', () => {
-      if (el === audio) {
+      // Only seeks the app queued count. stop() rewinding to 0 also fires
+      // seeking, and a load() right after it can drop the matching seeked.
+      if (el === audio && (activeSeekTargetMs != null || pendingSeekMs != null)) {
         isSeeking.value = true
       }
     })
 
     el.addEventListener('seeked', () => {
-      if (el === audio) {
-        settleSeekIfAtTarget()
+      if (el !== audio) {
+        return
+      }
+      if (settleSeekIfAtTarget()) {
+        return
+      }
+      // A seek the app did not queue (stop() rewinding to 0 before a surah
+      // change) raises isSeeking through the seeking event but has no target
+      // to settle; without this the button stayed on "Seeking audio".
+      if (activeSeekTargetMs == null && pendingSeekMs == null) {
+        isSeeking.value = false
       }
     })
 
@@ -434,6 +513,7 @@ export function useAudio() {
       isLoading.value = false
       clearSeekState()
       clearLoadTimeout()
+      clearStallWatchdog()
       progress.value = 0
       currentTimeMs.value = 0
       if (onEndedCb) {
@@ -458,6 +538,7 @@ export function useAudio() {
       applyPendingSeek()
       isLoading.value = false
       clearLoadTimeout()
+      clearStallWatchdog()
     })
 
     el.addEventListener('pause', () => {
@@ -465,6 +546,7 @@ export function useAudio() {
         return
       }
       isPlaying.value = false
+      clearStallWatchdog()
       dbg('pause event')
     })
 
@@ -477,6 +559,7 @@ export function useAudio() {
       isLoading.value = false
       clearSeekState()
       clearLoadTimeout()
+      clearStallWatchdog()
       const mediaErr = el.error
       const reason = mediaErr
         ? `media-${mediaErr.code}${mediaErr.message ? `:${mediaErr.message}` : ''}`
@@ -508,6 +591,7 @@ export function useAudio() {
     }
     revokeBlobUrl()
     clearLoadTimeout()
+    clearStallWatchdog()
     audio = new Audio()
     audio.preload = 'auto'
     audio.playbackRate = playbackRate.value
@@ -580,34 +664,64 @@ export function useAudio() {
    * where possible) and play from a blob: URL that the SW does not intercept as
    * a range-request audio route.
    */
-  async function loadViaBlob(url) {
+  async function loadViaBlob(url, intent = playIntentId) {
     dbg('loadViaBlob', url.slice(-60))
     isLoading.value = true
     recreateAudio()
+    // Cache-bust query to miss a stale SW runtime cache entry.
+    const loadCacheBusted = () => {
+      const bust = url.includes('?') ? `&_swb=${Date.now()}` : `?_swb=${Date.now()}`
+      audio.src = url + bust
+      audio.load()
+    }
+    if ((duration.value / 1000) * BLOB_ASSUMED_BYTES_PER_SEC > BLOB_MAX_BYTES) {
+      dbg('loadViaBlob skipped: file too large', duration.value)
+      loadCacheBusted()
+      return false
+    }
+    const controller = new AbortController()
+    blobFetchController = controller
+    const timer = setTimeout(() => controller.abort(), BLOB_FETCH_TIMEOUT_MS)
     try {
       const res = await fetch(url, {
         mode: 'cors',
         credentials: 'omit',
         // Prefer a real network response; SW may still intercept, but many
         // implementations revalidate on reload/no-store.
-        cache: 'reload'
+        cache: 'reload',
+        signal: controller.signal
       })
       if (!res.ok) {
         throw new Error(`blob fetch ${res.status}`)
       }
+      if (Number(res.headers.get('content-length')) > BLOB_MAX_BYTES) {
+        controller.abort()
+        throw new Error('blob fetch: file too large')
+      }
       const blob = await res.blob()
+      if (!isCurrentPlayIntent(intent)) {
+        return false
+      }
       revokeBlobUrl()
       blobUrl = URL.createObjectURL(blob)
       audio.src = blobUrl
       audio.load()
       return true
     } catch (e) {
+      // A newer play or a pause took over: leave its element alone.
+      if (!isCurrentPlayIntent(intent)) {
+        return false
+      }
+      // Hosts without CORS headers (cdn.islamic.network) always land here;
+      // that is not a new failure, just no blob.
       dbg('loadViaBlob failed, fallback to direct', e && (e.message || e))
-      // Cache-bust query to miss a stale SW runtime cache entry.
-      const bust = url.includes('?') ? `&_swb=${Date.now()}` : `?_swb=${Date.now()}`
-      audio.src = url + bust
-      audio.load()
+      loadCacheBusted()
       return false
+    } finally {
+      clearTimeout(timer)
+      if (blobFetchController === controller) {
+        blobFetchController = null
+      }
     }
   }
 
@@ -620,6 +734,7 @@ export function useAudio() {
     if (audio.readyState < 3) {
       isLoading.value = true
     }
+    lastPlayRejection = null
     snapshot('playFromElement before')
     try {
       await audio.play()
@@ -643,6 +758,7 @@ export function useAudio() {
       return true
     } catch (e) {
       dbg('playFromElement failed', e && (e.name || e.message || e))
+      lastPlayRejection = (e && e.name) || null
       isPlaying.value = false
       isLoading.value = false
       return false
@@ -757,6 +873,9 @@ export function useAudio() {
       }
       dbg('playAt: died right after first play', audio.error)
     }
+    if (isAutoplayBlocked()) {
+      return settleAutoplayBlocked(intent)
+    }
 
     // Immediate recovery path — do not wait multi-seconds on a dead element.
     // A scrub made while play() was waiting must supersede the verse boundary
@@ -791,6 +910,10 @@ export function useAudio() {
       }
     }
 
+    if (isAutoplayBlocked()) {
+      return settleAutoplayBlocked(intent)
+    }
+
     // Two attempts on this URL failed. Prefer another source over downloading
     // the whole file (100+ MB for a long surah) into a blob.
     // Only for a real media error: a play() rejection without one is usually an
@@ -801,7 +924,7 @@ export function useAudio() {
     }
 
     // Last resort: bypass broken SW audio cache via blob / cache-bust.
-    await loadViaBlob(url)
+    await loadViaBlob(url, intent)
     if (!isCurrentPlayIntent(intent)) {
       return false
     }
@@ -828,6 +951,27 @@ export function useAudio() {
     isLoading.value = false
     clearSeekState()
     markPlayFailed('play-failed')
+    return false
+  }
+
+  // play() was refused by the autoplay policy (no user gesture: next surah,
+  // repeat gap, resume after a source switch). The source is fine and no
+  // reload or download will change the browser's mind: settle in the paused
+  // state so the next tap on Play starts it. A queued seek target is kept, so
+  // that tap resumes at the right verse.
+  function isAutoplayBlocked() {
+    return lastPlayRejection === 'NotAllowedError' && !audio.error
+  }
+
+  function settleAutoplayBlocked(intent) {
+    if (!isCurrentPlayIntent(intent)) {
+      return false
+    }
+    dbg('play blocked by autoplay policy')
+    isPlaying.value = false
+    isLoading.value = false
+    isSeeking.value = false
+    releaseMuteUntilSeek()
     return false
   }
 
@@ -959,6 +1103,7 @@ export function useAudio() {
     audio.src = ''
     clearSeekSettleTimer()
     clearLoadTimeout()
+    clearStallWatchdog()
     revokeBlobUrl()
   })
 

@@ -650,3 +650,96 @@ describe('usePlayback sleep timer boundaries', () => {
     wrapper.unmount()
   })
 })
+
+describe('usePlayback continuous playback into the next surah', () => {
+  let wrapper
+
+  afterEach(() => {
+    if (wrapper) {
+      wrapper.unmount()
+      wrapper = null
+    }
+    vi.clearAllMocks()
+  })
+
+  // The next surah was preloaded into the in-memory cache, so nextSurah()
+  // switches surah and audio source synchronously, in the same watcher flush as
+  // the resume. The surah and audioUrl watchers used to stop() and load() the
+  // element right after loadAndPlay, cancelling it (AbortError).
+  function cachedNextSurah(store) {
+    return () => {
+      store.currentSurahNum += 1
+      store.currentVerseIndex = 0
+      if (store.playbackMode === 'full') {
+        store.audioUrl = `https://audio.test/${store.currentSurahNum}.mp3`
+      } else {
+        store.audioUrls = [`https://audio.test/${store.currentSurahNum}-1.mp3`]
+      }
+    }
+  }
+
+  it('starts the next full surah and leaves it alone when it loads synchronously', async () => {
+    const store = createStoreMock({ currentSurahNum: 112, currentVerseIndex: 2 })
+    store.nextSurah = vi.fn(cachedNextSurah(store))
+    const audio = createAudioMock({ playing: true })
+    const mounted = mountPlayback(store, audio)
+    wrapper = mounted.wrapper
+    const ended = audio.onEnded.mock.calls[0][0]
+
+    audio.isPlaying.value = false
+    ended()
+    await nextTick()
+    await nextTick()
+
+    expect(store.currentSurahNum).toBe(113)
+    expect(audio.loadAndPlay).toHaveBeenCalledTimes(1)
+    expect(audio.loadAndPlay).toHaveBeenCalledWith('https://audio.test/113.mp3')
+    expect(audio.stop).not.toHaveBeenCalled()
+    expect(audio.load).not.toHaveBeenCalled()
+  })
+
+  it('starts the next verse-mode surah without stopping it', async () => {
+    const store = createStoreMock({
+      currentSurahNum: 112,
+      currentVerseIndex: 2,
+      playbackMode: 'verse',
+      audioUrl: null,
+      audioUrls: ['https://audio.test/112-1.mp3', 'a', 'b']
+    })
+    store.nextSurah = vi.fn(cachedNextSurah(store))
+    const audio = createAudioMock({ playing: true })
+    const mounted = mountPlayback(store, audio)
+    wrapper = mounted.wrapper
+    const ended = audio.onEnded.mock.calls[0][0]
+
+    audio.isPlaying.value = false
+    ended()
+    await nextTick()
+    await nextTick()
+
+    expect(audio.loadAndPlay).toHaveBeenCalledTimes(1)
+    expect(audio.loadAndPlay).toHaveBeenCalledWith('https://audio.test/113-1.mp3')
+    expect(audio.stop).not.toHaveBeenCalled()
+  })
+
+  it('still stops and reloads on a manual surah change after an auto-advance', async () => {
+    const store = createStoreMock({ currentSurahNum: 112, currentVerseIndex: 2 })
+    store.nextSurah = vi.fn(cachedNextSurah(store))
+    const audio = createAudioMock({ playing: true })
+    const mounted = mountPlayback(store, audio)
+    wrapper = mounted.wrapper
+    const ended = audio.onEnded.mock.calls[0][0]
+
+    audio.isPlaying.value = false
+    ended()
+    await nextTick()
+    await nextTick()
+
+    store.currentSurahNum = 50
+    store.audioUrl = 'https://audio.test/50.mp3'
+    await nextTick()
+
+    expect(audio.stop).toHaveBeenCalled()
+    expect(audio.load).toHaveBeenCalledWith('https://audio.test/50.mp3')
+  })
+})

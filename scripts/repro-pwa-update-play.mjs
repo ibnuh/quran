@@ -11,7 +11,7 @@
  *  7. If Play fails, click Next surah then Play (user workaround)
  *
  * Run:
- *   node scripts/repro-pwa-update-play.mjs
+ *   node scripts/repro-pwa-update-play.mjs   (PORT=4192 to pick another port)
  *
  * Does not push or deploy.
  */
@@ -31,7 +31,7 @@ import { createReadStream, statSync } from 'node:fs'
 import { extname } from 'node:path'
 
 const ROOT = process.cwd()
-const PORT = 4177
+const PORT = Number(process.env.PORT || 4177)
 const OLD_DIR = join(ROOT, 'dist-repro-old')
 const NEW_DIR = join(ROOT, 'dist-repro-new')
 const ACTIVE_DIR = join(ROOT, 'dist-repro-active')
@@ -225,16 +225,21 @@ async function main() {
     await playBtn.click()
     await page.waitForTimeout(2000)
   }
-  let label = await page
-    .getByRole('button', { name: /^(Play|Pause)$/ })
-    .first()
-    .getAttribute('aria-label')
+  // The controls auto-hide (aria-hidden, inert) while playing: read the main
+  // button by class and bring the controls back with a mouse move before clicking.
+  let label = await page.locator('button.play-btn').getAttribute('aria-label')
   console.log('old build play result:', label)
   if (label === 'Pause') {
     // pause so post-update starts from Play
-    await page.getByRole('button', { name: 'Pause', exact: true }).click()
+    await page.mouse.move(200, 300)
+    await page.waitForTimeout(400)
+    await page.locator('button.play-btn').click()
     await page.waitForTimeout(300)
   }
+  const verseBeforeUpdate = await page.evaluate(
+    () => document.querySelector('[aria-label="Jump to verse"]')?.textContent?.trim()
+  )
+  console.log('verse before update', verseBeforeUpdate)
 
   // Persist mid-surah prefs explicitly
   await page.evaluate(() => {
@@ -428,7 +433,11 @@ async function main() {
   console.log('\n=== RESULT ===')
   console.log({
     postUpdatePlay,
-    reproduced: postUpdatePlay !== 'Pause'
+    reproduced: postUpdatePlay !== 'Pause',
+    // The reload after Update should reopen the verse that was playing.
+    verseBeforeUpdate,
+    verseAfterUpdate: probe.chip,
+    pathAfterUpdate: new URL(probe.href).pathname
   })
 
   await browser.close()
