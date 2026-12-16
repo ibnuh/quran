@@ -1,4 +1,4 @@
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { ref, watch, nextTick, onBeforeUnmount } from 'vue'
 import { getPreloadCount } from '../config.js'
 import { safeLocalStorageGet } from '../utils/storage.js'
 import JUZS from '../data/juzs.js'
@@ -304,6 +304,27 @@ export function usePlayback(store, audio, options = {}) {
     continueFromSurah = null
   }
 
+  // True from the moment a continuation starts playing until the current watcher
+  // flush ends. When the next surah comes from the in-memory cache (preloaded
+  // near the end of this one), nextSurah() loads it synchronously, so the
+  // audioUrl and surah watchers are still queued behind the resume. They must
+  // still treat the change as an auto-advance: their stop()/load() used to
+  // cancel the play that the resume had just started (AbortError, playback
+  // stopped at the surah boundary).
+  let resumingContinuation = false
+
+  function startContinuation() {
+    clearContinuingPlayback()
+    resumingContinuation = true
+    void nextTick(() => {
+      resumingContinuation = false
+    })
+  }
+
+  function isAutoAdvancing() {
+    return continuingPlayback.value || resumingContinuation
+  }
+
   async function resumeContinuingPlayback() {
     if (!continuingPlayback.value) {
       return
@@ -321,13 +342,13 @@ export function usePlayback(store, audio, options = {}) {
     }
 
     if (store.playbackMode === 'full' && store.audioUrl) {
-      clearContinuingPlayback()
+      startContinuation()
       await audio.loadAndPlay(store.audioUrl)
       return
     }
 
     if (store.playbackMode === 'verse' && store.audioUrls.length > 0) {
-      clearContinuingPlayback()
+      startContinuation()
       store.currentVerseIndex = 0
       store.currentWordIndex = -1
       const ok = await audio.loadAndPlay(store.audioUrls[0])
@@ -669,7 +690,7 @@ export function usePlayback(store, audio, options = {}) {
       if (!url || store.playbackMode !== 'full') {
         return
       }
-      if (continuingPlayback.value) {
+      if (isAutoAdvancing()) {
         return
       }
       // Skip the initial empty→url transition from loadSurah on boot.
@@ -711,7 +732,7 @@ export function usePlayback(store, audio, options = {}) {
     () => [store.currentSurahNum, store.currentReciter],
     () => {
       resetRepeatProgress()
-      if (continuingPlayback.value) {
+      if (isAutoAdvancing()) {
         return
       }
       audio.stop()
