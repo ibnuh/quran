@@ -353,3 +353,161 @@ describe('useAudio mid-file stall watchdog', () => {
     expect(failed).not.toHaveBeenCalled()
   })
 })
+
+describe('useAudio last-resort blob reload', () => {
+  let wrapper
+  let fetchMock
+
+  beforeEach(() => {
+    FakeAudio.instances = []
+    vi.stubGlobal('Audio', FakeAudio)
+    fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    if (wrapper) {
+      wrapper.unmount()
+      wrapper = null
+    }
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  function rejectPlay(name) {
+    vi.spyOn(FakeAudio.prototype, 'play').mockImplementation(() =>
+      Promise.reject(Object.assign(new Error(name), { name }))
+    )
+  }
+
+  function mounted(durationMs) {
+    const m = mountAudio()
+    wrapper = m.wrapper
+    if (durationMs) {
+      m.api.setExpectedDuration(durationMs)
+    }
+    return m.api
+  }
+
+  const lastSrc = () => FakeAudio.instances[FakeAudio.instances.length - 1].src
+
+  it('never downloads, recreates or reports a failure for an autoplay rejection', async () => {
+    rejectPlay('NotAllowedError')
+    const api = mounted(60000)
+
+    const pending = api.playAt(URL_A, 20000)
+    await vi.advanceTimersByTimeAsync(10000)
+
+    expect(await pending).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(FakeAudio.instances).toHaveLength(1)
+    expect(api.isLoading.value).toBe(false)
+    expect(api.isSeeking.value).toBe(false)
+    expect(api.isPlaying.value).toBe(false)
+    expect(api.playFailed.value).toBe(false)
+    expect(FakeAudio.instances[0].muted).toBe(false)
+  })
+
+  it('keeps the blob reload for a short per-verse file', async () => {
+    rejectPlay('AbortError')
+    fetchMock.mockResolvedValue({
+      ok: true,
+      headers: new Headers({ 'content-length': '90000' }),
+      blob: () => Promise.resolve(new Blob(['x']))
+    })
+    const api = mounted(6000)
+
+    const pending = api.playAt('https://audio.test/verse-1.mp3', null)
+    await vi.advanceTimersByTimeAsync(10000)
+    await pending
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
+    expect(lastSrc()).toBe('blob:x')
+  })
+
+  it('skips the download for a long surah and reloads it directly', async () => {
+    rejectPlay('AbortError')
+    const api = mounted(3 * 3600 * 1000)
+
+    const pending = api.playAt(URL_A, null)
+    await vi.advanceTimersByTimeAsync(10000)
+    await pending
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(lastSrc()).toMatch(/surah-2\.mp3\?_swb=\d+$/)
+  })
+
+  it('aborts the download when the response is larger than the cap', async () => {
+    rejectPlay('AbortError')
+    let signal = null
+    const blob = vi.fn()
+    fetchMock.mockImplementation((url, opts) => {
+      signal = opts.signal
+      return Promise.resolve({
+        ok: true,
+        headers: new Headers({ 'content-length': String(143 * 1024 * 1024) }),
+        blob
+      })
+    })
+    const api = mounted(0)
+
+    const pending = api.playAt(URL_A, null)
+    await vi.advanceTimersByTimeAsync(10000)
+    await pending
+
+    expect(signal.aborted).toBe(true)
+    expect(blob).not.toHaveBeenCalled()
+    expect(lastSrc()).toMatch(/\?_swb=\d+$/)
+  })
+
+  it('times the download out', async () => {
+    rejectPlay('AbortError')
+    let signal = null
+    fetchMock.mockImplementation(
+      (url, opts) =>
+        new Promise((resolve, reject) => {
+          signal = opts.signal
+          opts.signal.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          )
+        })
+    )
+    const api = mounted(6000)
+
+    const pending = api.playAt(URL_A, null)
+    await vi.advanceTimersByTimeAsync(30000)
+    await pending
+
+    expect(signal.aborted).toBe(true)
+    expect(lastSrc()).toMatch(/\?_swb=\d+$/)
+  })
+
+  it('aborts the download and leaves the element alone when the user pauses', async () => {
+    rejectPlay('AbortError')
+    let signal = null
+    fetchMock.mockImplementation(
+      (url, opts) =>
+        new Promise((resolve, reject) => {
+          signal = opts.signal
+          opts.signal.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+          )
+        })
+    )
+    const api = mounted(6000)
+
+    const pending = api.playAt(URL_A, null)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    api.pause()
+    await vi.advanceTimersByTimeAsync(10000)
+
+    expect(await pending).toBe(false)
+    expect(signal.aborted).toBe(true)
+    expect(lastSrc()).not.toMatch(/_swb/)
+  })
+})
