@@ -250,3 +250,106 @@ describe('useAudio seeking state', () => {
     expect(mounted.api.isSeeking.value).toBe(true)
   })
 })
+
+describe('useAudio mid-file stall watchdog', () => {
+  let wrapper
+  let onLine
+
+  beforeEach(() => {
+    FakeAudio.instances = []
+    vi.stubGlobal('Audio', FakeAudio)
+    vi.useFakeTimers()
+    onLine = true
+    vi.spyOn(navigator, 'onLine', 'get').mockImplementation(() => onLine)
+  })
+
+  afterEach(() => {
+    if (wrapper) {
+      wrapper.unmount()
+      wrapper = null
+    }
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  async function startPlaying() {
+    const mounted = mountAudio()
+    wrapper = mounted.wrapper
+    const el = FakeAudio.instances[0]
+    el.readyState = 4
+    el.duration = 600
+    const failed = vi.fn(() => false)
+    mounted.api.onSourceFailed(failed)
+    const pending = mounted.api.playAt(URL_A, null)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(await pending).toBe(true)
+    el.currentTime = 42
+    el.readyState = 2
+    return { api: mounted.api, el, failed }
+  }
+
+  it('gives up on a source that stops sending bytes while playing', async () => {
+    const { api, el, failed } = await startPlaying()
+
+    el.dispatch('waiting')
+    await vi.advanceTimersByTimeAsync(24000)
+    expect(api.playFailed.value).toBe(false)
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(api.playFailed.value).toBe(true)
+    expect(api.lastError.value).toBe('stall')
+    expect(api.isLoading.value).toBe(false)
+    expect(el.paused).toBe(true)
+    expect(failed).toHaveBeenCalledWith(URL_A, { reason: 'stall', wantsPlayback: true })
+  })
+
+  it('does not fire when the playhead keeps moving (stalled from a full buffer)', async () => {
+    const { api, el, failed } = await startPlaying()
+
+    el.dispatch('stalled')
+    el.readyState = 4
+    await vi.advanceTimersByTimeAsync(10000)
+    el.currentTime = 52
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(api.playFailed.value).toBe(false)
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  it('does not fire once the user pauses', async () => {
+    const { api, el, failed } = await startPlaying()
+
+    el.dispatch('waiting')
+    api.pause()
+    el.dispatch('pause')
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(api.playFailed.value).toBe(false)
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  it('does not fire while offline', async () => {
+    const { api, el, failed } = await startPlaying()
+
+    onLine = false
+    el.dispatch('waiting')
+    await vi.advanceTimersByTimeAsync(80000)
+
+    expect(api.playFailed.value).toBe(false)
+    expect(failed).not.toHaveBeenCalled()
+  })
+
+  it('does not fire when playback resumes', async () => {
+    const { api, el, failed } = await startPlaying()
+
+    el.dispatch('waiting')
+    await vi.advanceTimersByTimeAsync(5000)
+    el.readyState = 4
+    el.dispatch('playing')
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(api.playFailed.value).toBe(false)
+    expect(failed).not.toHaveBeenCalled()
+  })
+})

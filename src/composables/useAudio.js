@@ -37,6 +37,7 @@ export function useAudio() {
   let activeSeekTargetMs = null
   let seekSettleTimer = null
   let loadTimeoutTimer = null
+  let stallTimer = null
   let playIntentId = 0
   // Temporarily mute while a mid-file seek is pending so t=0 never audibly flashes.
   let muteUntilSeek = false
@@ -44,6 +45,10 @@ export function useAudio() {
   let fadeGain = 1
   const MUTE_SEEK_THRESHOLD_MS = 250
   const LOAD_TIMEOUT_MS = 20000
+  // A source that stops sending bytes mid-file (after the load timeout is
+  // disarmed) only produces waiting/stalled; give up on it after this long
+  // without progress.
+  const STALL_TIMEOUT_MS = 25000
   // Called as cb(url, { reason, wantsPlayback }) when the current source cannot
   // be played (stall, decode or network error). wantsPlayback is false when the
   // source was only being preloaded. Returns true when the caller switched to
@@ -206,24 +211,65 @@ export function useAudio() {
 
   function armLoadTimeout() {
     clearLoadTimeout()
+    clearStallWatchdog()
     loadTimeoutTimer = setTimeout(() => {
+      loadTimeoutTimer = null
       if (!isLoading.value && pendingSeekMs == null && activeSeekTargetMs == null) {
         return
       }
       dbg('load timeout')
-      const wantsPlayback = playAtDepth > 0 || isPlaying.value
-      markPlayFailed('timeout')
-      isLoading.value = false
-      isSeeking.value = false
-      clearSeekState()
-      try {
-        audio.pause()
-      } catch {
-        // ignore
-      }
-      isPlaying.value = false
-      trySourceFallback(currentSourceUrl, 'timeout', wantsPlayback)
+      giveUpOnSource('timeout', playAtDepth > 0 || isPlaying.value)
     }, LOAD_TIMEOUT_MS)
+  }
+
+  // Stop waiting on the current source: show the failed state (Retry) and let
+  // the caller switch to another source when one is left.
+  function giveUpOnSource(reason, wantsPlayback) {
+    markPlayFailed(reason)
+    isLoading.value = false
+    isSeeking.value = false
+    clearSeekState()
+    clearStallWatchdog()
+    try {
+      audio.pause()
+    } catch {
+      // ignore
+    }
+    isPlaying.value = false
+    trySourceFallback(currentSourceUrl, reason, wantsPlayback)
+  }
+
+  function clearStallWatchdog() {
+    clearTimeout(stallTimer)
+    stallTimer = null
+  }
+
+  // Armed by waiting/stalled while the element is meant to be playing. Fires
+  // only when the playhead has not moved at all since then: Chromium also
+  // fires stalled while it plays on happily from the buffer. A pause, a new
+  // load (which has its own timeout) or playback resuming disarms it, and
+  // while offline the offline handling owns recovery, so it keeps waiting.
+  function armStallWatchdog(el) {
+    if (stallTimer || loadTimeoutTimer || el !== audio || el.paused) {
+      return
+    }
+    const fromTime = el.currentTime
+    stallTimer = setTimeout(() => {
+      stallTimer = null
+      if (el !== audio || el.paused || el.ended) {
+        return
+      }
+      const moved = Math.abs(el.currentTime - fromTime) > 0.25
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+      if (moved || offline) {
+        if (el.readyState < 3) {
+          armStallWatchdog(el)
+        }
+        return
+      }
+      dbg('stall timeout', { currentTime: el.currentTime, readyState: el.readyState })
+      giveUpOnSource('stall', true)
+    }, STALL_TIMEOUT_MS)
   }
 
   function clearSeekState() {
@@ -405,12 +451,14 @@ export function useAudio() {
     el.addEventListener('waiting', () => {
       if (el === audio) {
         isLoading.value = true
+        armStallWatchdog(el)
       }
     })
 
     el.addEventListener('stalled', () => {
       if (el === audio) {
         isLoading.value = true
+        armStallWatchdog(el)
       }
     })
 
@@ -443,6 +491,7 @@ export function useAudio() {
       isLoading.value = false
       clearSeekState()
       clearLoadTimeout()
+      clearStallWatchdog()
       progress.value = 0
       currentTimeMs.value = 0
       if (onEndedCb) {
@@ -467,6 +516,7 @@ export function useAudio() {
       applyPendingSeek()
       isLoading.value = false
       clearLoadTimeout()
+      clearStallWatchdog()
     })
 
     el.addEventListener('pause', () => {
@@ -474,6 +524,7 @@ export function useAudio() {
         return
       }
       isPlaying.value = false
+      clearStallWatchdog()
       dbg('pause event')
     })
 
@@ -486,6 +537,7 @@ export function useAudio() {
       isLoading.value = false
       clearSeekState()
       clearLoadTimeout()
+      clearStallWatchdog()
       const mediaErr = el.error
       const reason = mediaErr
         ? `media-${mediaErr.code}${mediaErr.message ? `:${mediaErr.message}` : ''}`
@@ -517,6 +569,7 @@ export function useAudio() {
     }
     revokeBlobUrl()
     clearLoadTimeout()
+    clearStallWatchdog()
     audio = new Audio()
     audio.preload = 'auto'
     audio.playbackRate = playbackRate.value
@@ -968,6 +1021,7 @@ export function useAudio() {
     audio.src = ''
     clearSeekSettleTimer()
     clearLoadTimeout()
+    clearStallWatchdog()
     revokeBlobUrl()
   })
 
