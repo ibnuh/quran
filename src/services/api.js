@@ -336,9 +336,10 @@ export async function fetchSurahAudio(cdnReciterId, chapterNumber, signal) {
     throw new ApiError('invalid', 'Audio URL host is not allowlisted')
   }
 
-  const verseTimings = mapVerseTimings(file.verse_timings)
+  const ayahCount = SURAHS[chapterNumber - 1]?.numberOfAyahs
+  const verseTimings = mapVerseTimings(file.verse_timings, chapterNumber, ayahCount, file.duration)
   if (!verseTimings) {
-    throw new ApiError('invalid', 'Malformed verse timing in the middle of the surah')
+    throw new ApiError('invalid', 'Verse timings do not match the surah')
   }
   const duration = isTime(file.duration)
     ? file.duration
@@ -348,28 +349,30 @@ export async function fetchSurahAudio(cdnReciterId, chapterNumber, signal) {
 
 const isTime = v => typeof v === 'number' && Number.isFinite(v) && v >= 0
 
-// qurancdn verse_timings -> verseTimings. Word segments are matched by word
-// index, so a malformed one is simply dropped. Verse timings are indexed by
-// verse position, so only malformed entries at the end can be dropped; one in
-// the middle would shift every later verse onto the wrong text, so the
-// response is rejected (null) and the next audio source is tried instead.
-function mapVerseTimings(list) {
-  if (!Array.isArray(list)) {
-    return []
+// qurancdn verse_timings -> verseTimings, or null when they cannot be
+// trusted, so the next audio source is tried instead. The player indexes
+// timings by verse position and follows the playhead with a binary search
+// over the starts, so the list must be exactly ayahs 1..ayahCount in order,
+// with starts that never go back (two ayahs recited together may share one).
+// An end that is empty or absurd is repaired: a verse ending after the next
+// one ends is cut where the next one starts, and an empty last verse ends at
+// the file's end. The reported duration is rounded and often short by
+// several seconds, so it is used for nothing else. Word segments are matched
+// by word index, so a malformed one is simply dropped.
+export function mapVerseTimings(list, chapterNumber, ayahCount, durationMs) {
+  if (!Array.isArray(list) || !Number.isInteger(ayahCount) || list.length !== ayahCount) {
+    return null
   }
   const out = []
-  let gap = false
-  for (const vt of list) {
+  for (let i = 0; i < list.length; i++) {
+    const vt = list[i]
     if (
       !vt ||
-      typeof vt.verse_key !== 'string' ||
+      vt.verse_key !== `${chapterNumber}:${i + 1}` ||
       !isTime(vt.timestamp_from) ||
-      !isTime(vt.timestamp_to)
+      !isTime(vt.timestamp_to) ||
+      (i > 0 && vt.timestamp_from < out[i - 1].timestampFrom)
     ) {
-      gap = true
-      continue
-    }
-    if (gap) {
       return null
     }
     out.push({
@@ -383,6 +386,19 @@ function mapVerseTimings(list) {
         )
         .map(s => ({ wordIndex: s[0] - 1, from: s[1], to: s[2] }))
     })
+  }
+  const fileEnd = isTime(durationMs) && durationMs > 0 ? durationMs : null
+  for (let i = 0; i < out.length; i++) {
+    const t = out[i]
+    const next = out[i + 1]
+    if (t.timestampTo > t.timestampFrom && !(next && t.timestampTo > next.timestampTo)) {
+      continue
+    }
+    const end = next ? next.timestampFrom : fileEnd
+    if (end === null || end <= t.timestampFrom) {
+      return null
+    }
+    t.timestampTo = end
   }
   return out
 }
