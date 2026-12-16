@@ -5,7 +5,7 @@
  *
  * Runs Chromium with its own autoplay policy (no --autoplay-policy flag). An in-page
  * timer clicks Play, which carries no user activation, so play() must reject
- * with NotAllowedError. The harness must not evaluate in the page before that
+ * with NotAllowedError. A real click afterwards must start playback. The harness must not evaluate in the page before that
  * click: Playwright evaluates with a user gesture. PASS when the rejection was seen, no fetch() of the
  * MP3 happened, and the button settles on a tappable "Play".
  *
@@ -73,11 +73,36 @@ const state = await page.evaluate(`({
   activation: window.__activation,
   failedBanner: !!Array.from(document.querySelectorAll('button')).find(b => /retry/i.test(b.getAttribute('aria-label') || ''))
 })`)
+
+// The blocked state must be tappable: a real click (user activation) plays,
+// at the verse the page was opened at.
+await page.mouse.move(200, 300)
+await page.locator('button.play-btn').click()
+await page.waitForTimeout(4000)
+const tapped = await page.evaluate(() => {
+  const st = document
+    .querySelector('#app')
+    .__vue_app__.config.globalProperties.$pinia._s.get('player')
+  return {
+    label: document.querySelector('button.play-btn')?.getAttribute('aria-label'),
+    verse: st.currentVerse?.number
+  }
+})
+await page.waitForTimeout(1500)
+const tappedLabelLater = await page.evaluate(() =>
+  document.querySelector('button.play-btn')?.getAttribute('aria-label')
+)
+state.afterTap = { ...tapped, labelLater: tappedLabelLater }
 await browser.close()
 
 const rejected = logs.some(l => /NotAllowedError/.test(l))
 const blob = logs.filter(l => /loadViaBlob/.test(l))
-const ok = rejected && mp3Fetches.length === 0 && blob.length === 0 && state.label === 'Play'
+const ok =
+  rejected &&
+  mp3Fetches.length === 0 &&
+  blob.length === 0 &&
+  state.label === 'Play' &&
+  tapped.label === 'Pause'
 console.log(
   `${ok ? 'PASS' : 'FAIL'} ${PATH}`,
   JSON.stringify({ rejected, mp3Fetches, blobLogs: blob, ...state })

@@ -228,8 +228,27 @@ describe('useAudio seeking state', () => {
     mounted.api.stop()
     // The element reports the rewind to 0 as a seek of its own.
     el.dispatch('seeking')
-    expect(mounted.api.isSeeking.value).toBe(true)
     el.dispatch('seeked')
+
+    expect(mounted.api.isSeeking.value).toBe(false)
+  })
+
+  it('clears isSeeking when a new load drops the seeked event of that rewind', async () => {
+    const mounted = mountAudio()
+    wrapper = mounted.wrapper
+    const el = FakeAudio.instances[0]
+    el.readyState = 4
+    el.duration = 100
+    await mounted.api.playAt(URL_A, null)
+    mounted.api.pause()
+
+    mounted.api.stop()
+    el.dispatch('seeking')
+    // load() of the next surah discards the pending seeked event.
+    el.readyState = 0
+    mounted.api.load('https://audio.test/surah-3.mp3')
+    el.readyState = 4
+    el.dispatch('canplay')
 
     expect(mounted.api.isSeeking.value).toBe(false)
   })

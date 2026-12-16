@@ -483,7 +483,9 @@ export function useAudio() {
     })
 
     el.addEventListener('seeking', () => {
-      if (el === audio) {
+      // Only seeks the app queued count. stop() rewinding to 0 also fires
+      // seeking, and a load() right after it can drop the matching seeked.
+      if (el === audio && (activeSeekTargetMs != null || pendingSeekMs != null)) {
         isSeeking.value = true
       }
     })

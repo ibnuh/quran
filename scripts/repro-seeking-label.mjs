@@ -42,9 +42,10 @@ const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gestur
 const results = []
 results.push(
   await scenario(browser, 'pause, next surah', async page => {
-    await page.getByRole('button', { name: 'Play', exact: true }).click()
+    await mainBtn(page).click()
     await page.waitForTimeout(3000)
-    await page.getByRole('button', { name: 'Pause', exact: true }).click()
+    await page.mouse.move(200, 300)
+    await mainBtn(page).click()
     await page.waitForTimeout(500)
     await page.getByLabel('Next surah').click()
     await page.waitForTimeout(4000)
@@ -57,9 +58,10 @@ results.push(
 )
 results.push(
   await scenario(browser, 'pause, next surah, previous surah', async page => {
-    await page.getByRole('button', { name: 'Play', exact: true }).click()
+    await mainBtn(page).click()
     await page.waitForTimeout(3000)
-    await page.getByRole('button', { name: 'Pause', exact: true }).click()
+    await page.mouse.move(200, 300)
+    await mainBtn(page).click()
     await page.waitForTimeout(500)
     await page.getByLabel('Next surah').click()
     await page.waitForTimeout(3000)
@@ -70,6 +72,23 @@ results.push(
     await page.waitForTimeout(4000)
     const afterPlay = await label(page)
     return { afterBack, afterPlay, ok: afterBack === 'Play' && afterPlay === 'Pause' }
+  })
+)
+results.push(
+  await scenario(browser, 'offline: pause, next surah, previous surah', async page => {
+    await mainBtn(page).click()
+    await page.waitForTimeout(3000)
+    await page.mouse.move(200, 300)
+    await mainBtn(page).click()
+    await page.waitForTimeout(500)
+    await page.context().setOffline(true)
+    await page.getByLabel('Next surah').click()
+    await page.waitForTimeout(3000)
+    await page.getByLabel('Previous surah').click()
+    await page.waitForTimeout(4000)
+    const afterBack = await label(page)
+    await page.context().setOffline(false)
+    return { afterBack, ok: afterBack === 'Play' }
   })
 )
 await browser.close()
