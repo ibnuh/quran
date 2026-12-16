@@ -2,7 +2,8 @@
 // downloads (their manifests, cached audio files and reconciliation). The
 // lists themselves are persisted preferences (settingsSchema.js).
 
-import { getCachedSurah } from '../../services/api.js'
+import { getCachedSurah, forgetCachedSurah } from '../../services/api.js'
+import { downloadableVerseUrls } from '../../services/audioSources.js'
 import {
   saveDownloadedAudio,
   saveDownloadManifest,
@@ -143,9 +144,17 @@ export const libraryActions = {
     // could find them later in the no-expiry cache.
     const saved = []
     try {
-      const rawUrls =
-        this.playbackMode === 'full' ? (this.audioUrl ? [this.audioUrl] : []) : this.audioUrls
-      const urls = filterAllowedAudioUrls(rawUrls)
+      const full = this.playbackMode === 'full'
+      const loadedUrls = filterAllowedAudioUrls(
+        full ? (this.audioUrl ? [this.audioUrl] : []) : this.audioUrls
+      )
+      // Per-verse audio from cdn.islamic.network cannot be read by fetch()
+      // (no CORS header), so its everyayah.com copies are downloaded instead.
+      const urls = full
+        ? loadedUrls
+        : filterAllowedAudioUrls(
+            downloadableVerseUrls(this.currentReciterData, num, loadedUrls, this.verses.length)
+          )
       if (!urls.length) {
         throw new Error('No downloadable audio URLs')
       }
@@ -157,10 +166,10 @@ export const libraryActions = {
           verses: this.verses,
           translationVerses: this.translationVerses,
           playbackMode: this.playbackMode,
-          audioUrl: this.playbackMode === 'full' ? urls[0] : null,
+          audioUrl: full ? urls[0] : null,
           audioDurationMs: this.audioDurationMs,
           verseTimings: this.verseTimings,
-          audioUrls: this.playbackMode === 'full' ? [] : urls
+          audioUrls: full ? [] : urls
         })
       )
       this.downloadProgress = { current: 0, total: urls.length }
@@ -180,7 +189,23 @@ export const libraryActions = {
       }
       await saveDownloadManifest(reciter, num, manifest)
       // Streaming may have cached these too; the download cache now owns them.
-      await deleteUrlsFromAudioCaches(urls)
+      await deleteUrlsFromAudioCaches([...new Set([...loadedUrls, ...urls])])
+      // The download stored other URLs than the ones streaming: play the
+      // stored ones from now on, so the surah also plays offline without a
+      // reload, and drop the in-memory surah cache so a later load reads the
+      // manifest instead of the streamed URLs.
+      if (urls.some((url, i) => url !== loadedUrls[i])) {
+        forgetCachedSurah(num, manifest.translation, reciter)
+        if (
+          this.currentSurahNum === num &&
+          this.currentReciter === reciter &&
+          this.playbackMode === 'verse' &&
+          this.audioUrls.length === loadedUrls.length &&
+          this.audioUrls.every((url, i) => url === loadedUrls[i])
+        ) {
+          this.audioUrls = urls
+        }
+      }
       if (!this.downloadedSurahs.some(d => d.reciter === reciter && d.surah === num)) {
         this.downloadedSurahs.push({ reciter, surah: num })
       }

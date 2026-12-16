@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test'
+import SURAHS from '../src/data/surahs.js'
 
 const STORAGE_KEY = 'quran-player-prefs'
 
@@ -245,7 +246,13 @@ export function mockApi(page) {
 
   // Mock qurancdn.com full-surah audio metadata.
   // duration is milliseconds (matches live API); verse timestamps are also ms.
+  // The app checks the timings against the surah's real ayah count, so every
+  // ayah gets one: the seven mock verses at 10s each fill the 70s mock file,
+  // and the ayahs past them start after its end, where the playhead never goes.
   page.route(/api\.qurancdn\.com/, route => {
+    const chapter = Number(new URL(route.request().url()).searchParams.get('chapter')) || 1
+    const count = SURAHS[chapter - 1]?.numberOfAyahs || 7
+    const start = i => (i < 7 ? i * 10000 : 70000 + i)
     route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -255,10 +262,10 @@ export function mockApi(page) {
             // Must use an allowlisted audio host (see ALLOWED_AUDIO_HOSTS in config.js).
             audio_url: 'https://download.quranicaudio.com/quran/mock/001.mp3',
             duration: 70000,
-            verse_timings: Array.from({ length: 7 }, (_, i) => ({
-              verse_key: `1:${i + 1}`,
-              timestamp_from: i * 10000,
-              timestamp_to: (i + 1) * 10000,
+            verse_timings: Array.from({ length: count }, (_, i) => ({
+              verse_key: `${chapter}:${i + 1}`,
+              timestamp_from: start(i),
+              timestamp_to: i + 1 < count ? start(i + 1) : Math.max(70000, start(i) + 1),
               segments: []
             }))
           }

@@ -8,10 +8,13 @@ import {
   fetchSurahText,
   fetchSurahTextQuranCom,
   fetchTranslations,
-  isTransientApiError
+  isTransientApiError,
+  mapVerseTimings
 } from './api.js'
 import { isTransientAudioError } from './audioSources.js'
+import REAL_TIMINGS from './__fixtures__/qurancdn-timings.json'
 import { MAX_RETRIES, RETRY_DELAY } from '../config.js'
+import SURAHS from '../data/surahs.js'
 
 const errorResponse = (status, headers = {}) => ({
   ok: false,
@@ -283,66 +286,53 @@ describe('response shape validation', () => {
     segments
   })
 
+  // Al-Faatiha's seven ayahs at 1s each.
+  const fatiha = () => Array.from({ length: 7 }, (_, i) => timing(i + 1, i * 1000, (i + 1) * 1000))
+
   it('drops malformed word segments but keeps the verse', async () => {
+    const timings = fatiha()
+    timings[0].segments = [
+      [1, 0, 500],
+      [2, 500],
+      [3, 'x', 900],
+      [4, -5, 900],
+      [null, 1, 2],
+      [5, 600, NaN],
+      [6, 700, 1000]
+    ]
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        jsonResponse(
-          audioBody([
-            timing(1, 0, 1000, [
-              [1, 0, 500],
-              [2, 500],
-              [3, 'x', 900],
-              [4, -5, 900],
-              [null, 1, 2],
-              [5, 600, NaN],
-              [6, 700, 1000]
-            ])
-          ])
-        )
-      )
+      vi.fn(async () => jsonResponse(audioBody(timings)))
     )
     const out = await fetchSurahAudio(7, 1)
-    expect(out.verseTimings).toHaveLength(1)
+    expect(out.verseTimings).toHaveLength(7)
     expect(out.verseTimings[0].segments).toEqual([
       { wordIndex: 0, from: 0, to: 500 },
       { wordIndex: 5, from: 700, to: 1000 }
     ])
   })
 
-  it('drops malformed verse timings at the end', async () => {
+  it('rejects timings that do not cover every ayah, even when only the tail is malformed', async () => {
+    const timings = fatiha()
+    timings[5] = { verse_key: 6, timestamp_from: 5000, timestamp_to: 6000 }
+    timings[6] = { verse_key: '1:7', timestamp_from: 6000 }
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        jsonResponse(
-          audioBody([
-            timing(1, 0, 1000),
-            timing(2, 1000, 2000),
-            { verse_key: 3, timestamp_from: 2000, timestamp_to: 3000 },
-            { verse_key: '1:4', timestamp_from: 3000 }
-          ])
-        )
-      )
+      vi.fn(async () => jsonResponse(audioBody(timings)))
     )
-    const out = await fetchSurahAudio(7, 2)
-    expect(out.verseTimings.map(t => t.verseKey)).toEqual(['1:1', '1:2'])
-    expect(out.duration).toBe(9000)
+    const err = await fetchSurahAudio(7, 1).catch(e => e)
+    expect(err).toMatchObject({ kind: 'invalid' })
+    expect(isTransientAudioError(err)).toBe(false)
   })
 
   it('rejects timings with a malformed verse in the middle, which would misalign the rest', async () => {
+    const timings = fatiha()
+    timings[1] = { verse_key: '1:2', timestamp_from: -1, timestamp_to: 2000 }
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        jsonResponse(
-          audioBody([
-            timing(1, 0, 1000),
-            { verse_key: '1:2', timestamp_from: -1, timestamp_to: 2000 },
-            timing(3, 2000, 3000)
-          ])
-        )
-      )
+      vi.fn(async () => jsonResponse(audioBody(timings)))
     )
-    const err = await fetchSurahAudio(7, 3).catch(e => e)
+    const err = await fetchSurahAudio(7, 1).catch(e => e)
     expect(err).toMatchObject({ kind: 'invalid' })
     expect(isTransientAudioError(err)).toBe(false)
   })
@@ -350,20 +340,28 @@ describe('response shape validation', () => {
   it('falls back to the last timing when duration is missing or not a number', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => jsonResponse(audioBody([timing(1, 0, 1000)], { duration: 'long' })))
+      vi.fn(async () => jsonResponse(audioBody(fatiha(), { duration: 'long' })))
     )
-    expect((await fetchSurahAudio(7, 4)).duration).toBe(1000)
+    expect((await fetchSurahAudio(7, 1)).duration).toBe(7000)
   })
 
-  it('maps missing verse_timings and segments to empty lists', async () => {
+  it('rejects a response without verse timings: the player cannot follow the file', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        jsonResponse(audioBody(undefined, { duration: undefined, verse_timings: undefined }))
-      )
+      vi.fn(async () => jsonResponse(audioBody(undefined, { verse_timings: undefined })))
     )
-    const out = await fetchSurahAudio(7, 5)
-    expect(out).toMatchObject({ verseTimings: [], duration: 0 })
+    const err = await fetchSurahAudio(7, 1).catch(e => e)
+    expect(err).toMatchObject({ kind: 'invalid' })
+  })
+
+  it('maps missing word segments to an empty list', async () => {
+    const timings = fatiha().map(({ segments, ...rest }) => rest)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => jsonResponse(audioBody(timings)))
+    )
+    const out = await fetchSurahAudio(7, 1)
+    expect(out.verseTimings.every(t => Array.isArray(t.segments) && !t.segments.length)).toBe(true)
   })
 
   it('keeps a verse slot with empty text when alquran.cloud sends non-string text', async () => {
@@ -461,5 +459,93 @@ describe('footnote cache', () => {
     expect(fetchMock).toHaveBeenCalledTimes(FOOTNOTE_CACHE_MAX + 1)
     await fetchFootnote(base)
     expect(fetchMock).toHaveBeenCalledTimes(FOOTNOTE_CACHE_MAX + 2)
+  })
+})
+
+// Real qurancdn responses that passed the old check and then misbehaved,
+// plus healthy ones with quirks that must keep their timings.
+describe('qurancdn verse timing repair (trimmed real responses)', () => {
+  const real = name => {
+    const c = REAL_TIMINGS[name]
+    const list = c.timings.map(([key, from, to]) => ({
+      verse_key: key,
+      timestamp_from: from,
+      timestamp_to: to,
+      segments: []
+    }))
+    const ayahCount = SURAHS[c.chapter - 1].numberOfAyahs
+    return { ...c, list, map: () => mapVerseTimings(list, c.chapter, ayahCount, c.duration) }
+  }
+  const ends = timings => timings.map(t => t.timestampTo)
+
+  it('rejects minshawi-kids 33: 22 timings for 73 ayahs, two of them [0, 0]', () => {
+    expect(real('minshawi-kids-33').map()).toBe(null)
+  })
+
+  it('rejects minshawi-kids 101: null timestamps in the middle', () => {
+    expect(real('minshawi-kids-101').map()).toBe(null)
+  })
+
+  it('cuts an absurd end (minshawi-kids 43:26) where the next ayah starts', () => {
+    const c = real('minshawi-kids-43')
+    const out = c.map()
+    expect(out).toHaveLength(89)
+    expect(out[25]).toMatchObject({ verseKey: '43:26', timestampFrom: 553426, timestampTo: 577668 })
+    expect(out[26].timestampFrom).toBe(577668)
+    // Every other ayah is untouched.
+    const expected = c.timings.map(([, , to]) => to)
+    expected[25] = 577668
+    expect(ends(out)).toEqual(expected)
+  })
+
+  it('repairs an empty range (minshawi-kids 36:40) to end where the next ayah starts', () => {
+    const out = real('minshawi-kids-36').map()
+    expect(out).toHaveLength(83)
+    expect(out[39]).toMatchObject({ verseKey: '36:40', timestampFrom: 798839, timestampTo: 831823 })
+    expect(out[40].timestampFrom).toBe(831823)
+  })
+
+  it('repairs alafasy-alt 1:1 [80, 80] to end where 1:2 starts', () => {
+    const out = real('alafasy-alt-1').map()
+    expect(out[0]).toMatchObject({ timestampFrom: 80, timestampTo: 100 })
+    expect(out[1].timestampFrom).toBe(100)
+  })
+
+  it('keeps healthy quirks unchanged: a shared range and ends past the rounded duration', () => {
+    for (const name of ['tunaiji-13', 'tunaiji-72']) {
+      const c = real(name)
+      const out = c.map()
+      expect(out.map(t => [t.verseKey, t.timestampFrom, t.timestampTo])).toEqual(c.timings)
+    }
+  })
+
+  it('rejects an empty last ayah when the file duration is unknown', () => {
+    const list = Array.from({ length: 3 }, (_, i) => ({
+      verse_key: `108:${i + 1}`,
+      timestamp_from: i * 1000,
+      timestamp_to: i === 2 ? 2000 : (i + 1) * 1000
+    }))
+    expect(mapVerseTimings(list, 108, 3, undefined)).toBe(null)
+    expect(mapVerseTimings(list, 108, 3, 0)).toBe(null)
+    expect(mapVerseTimings(list, 108, 3, 5000)[2].timestampTo).toBe(5000)
+  })
+
+  it('ignores a zero or short reported duration when the last ayah has an end', () => {
+    const list = Array.from({ length: 3 }, (_, i) => ({
+      verse_key: `108:${i + 1}`,
+      timestamp_from: i * 1000,
+      timestamp_to: (i + 1) * 1000
+    }))
+    expect(ends(mapVerseTimings(list, 108, 3, 0))).toEqual([1000, 2000, 3000])
+    expect(ends(mapVerseTimings(list, 108, 3, 1000))).toEqual([1000, 2000, 3000])
+  })
+
+  it('rejects verse keys that do not match their position', () => {
+    const list = Array.from({ length: 3 }, (_, i) => ({
+      verse_key: `108:${i + 2}`,
+      timestamp_from: i * 1000,
+      timestamp_to: (i + 1) * 1000
+    }))
+    expect(mapVerseTimings(list, 108, 3, 3000)).toBe(null)
   })
 })

@@ -5,6 +5,7 @@ import { cacheSurah } from '../services/api.js'
 import { downloadManifestUrl, readDownloadManifest } from '../utils/offlineDownloads.js'
 import { createFakeCacheStorage } from '../test-utils/fakeCacheStorage.js'
 import { clearAudioRuntimeCaches } from '../utils/swAudio.js'
+import SURAHS from '../data/surahs.js'
 
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -628,9 +629,9 @@ describe('download progress and cancel', () => {
   })
 
   const VERSE_URLS = [
-    'https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3',
-    'https://cdn.islamic.network/quran/audio/128/ar.alafasy/2.mp3',
-    'https://cdn.islamic.network/quran/audio/128/ar.alafasy/3.mp3'
+    'https://everyayah.com/data/Alafasy_128kbps/001001.mp3',
+    'https://everyayah.com/data/Alafasy_128kbps/001002.mp3',
+    'https://everyayah.com/data/Alafasy_128kbps/001003.mp3'
   ]
 
   function okResponse() {
@@ -810,6 +811,12 @@ describe('offline download cache', () => {
     'https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3',
     'https://cdn.islamic.network/quran/audio/128/ar.alafasy/2.mp3'
   ]
+  // cdn.islamic.network sends no CORS header, so fetch() cannot download it;
+  // the same verses are downloaded from everyayah.com instead.
+  const DOWNLOAD_URLS = [
+    'https://everyayah.com/data/Alafasy_128kbps/001001.mp3',
+    'https://everyayah.com/data/Alafasy_128kbps/001002.mp3'
+  ]
 
   function loadedVerseStore() {
     const store = usePlayerStore()
@@ -829,7 +836,9 @@ describe('offline download cache', () => {
     const fake = createFakeCacheStorage()
     vi.stubGlobal('caches', fake)
     // Streaming already cached the first verse; the download must take it over.
-    await (await fake.open('quran-verse-audio-files')).put(VERSE_URLS[0], new Response('old'))
+    const runtime = await fake.open('quran-verse-audio-files')
+    await runtime.put(VERSE_URLS[0], new Response('old'))
+    await runtime.put(DOWNLOAD_URLS[1], new Response('old'))
     const persist = vi.fn(async () => true)
     vi.stubGlobal('navigator', { ...navigator, storage: { persist } })
     const fetchMock = vi.fn(async () => new Response('mp3'))
@@ -840,11 +849,12 @@ describe('offline download cache', () => {
 
     expect(store.downloadError).toBe(false)
     expect(persist).toHaveBeenCalled()
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(DOWNLOAD_URLS)
     for (const [, init] of fetchMock.mock.calls) {
       expect(init.cache).toBe('no-store')
     }
     expect(fake.urls('quran-audio-downloads')).toEqual([
-      ...VERSE_URLS,
+      ...DOWNLOAD_URLS,
       downloadManifestUrl('alafasy', 1)
     ])
     expect(fake.urls('quran-verse-audio-files')).toEqual([])
@@ -853,7 +863,7 @@ describe('offline download cache', () => {
     expect(manifest).toMatchObject({
       translation: store.currentTranslation,
       playbackMode: 'verse',
-      audioUrls: VERSE_URLS,
+      audioUrls: DOWNLOAD_URLS,
       verses: store.verses,
       translationVerses: store.translationVerses
     })
@@ -875,7 +885,7 @@ describe('offline download cache', () => {
     const store = loadedVerseStore()
     const download = store.downloadCurrentSurah()
     await vi.waitFor(() => expect(store.downloadProgress?.current).toBe(1))
-    expect(fake.urls('quran-audio-downloads')).toEqual([VERSE_URLS[0]])
+    expect(fake.urls('quran-audio-downloads')).toEqual([DOWNLOAD_URLS[0]])
     store.cancelDownload()
     await download
     expect(fake.urls('quran-audio-downloads')).toEqual([])
@@ -929,7 +939,48 @@ describe('offline download cache', () => {
     expect(fresh.error).toBe(null)
     expect(fresh.verses.map(v => v.number)).toEqual([1, 2])
     expect(fresh.playbackMode).toBe('verse')
-    expect(fresh.audioUrls).toEqual(VERSE_URLS)
+    expect(fresh.audioUrls).toEqual(DOWNLOAD_URLS)
+  })
+
+  it('reads the manifest, not the streamed URLs, on the next load in the same session', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    vi.stubGlobal('fetch', async () => new Response('mp3'))
+    const store = loadedVerseStore()
+    cacheSurah(1, store.currentTranslation, 'alafasy', {
+      verses: store.verses,
+      translationVerses: store.translationVerses,
+      playbackMode: 'verse',
+      audioUrl: null,
+      audioDurationMs: 0,
+      verseTimings: [],
+      audioUrls: VERSE_URLS
+    })
+    await store.downloadCurrentSurah()
+
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    await store.loadSurah()
+    await vi.waitFor(() => expect(store.audioUrls).toEqual(DOWNLOAD_URLS))
+  })
+
+  it('fails fast when per-verse audio from cdn.islamic.network has no everyayah copy', async () => {
+    const fake = createFakeCacheStorage()
+    vi.stubGlobal('caches', fake)
+    const fetchMock = vi.fn(async () => new Response('mp3'))
+    vi.stubGlobal('fetch', fetchMock)
+    const store = loadedVerseStore()
+    // One URL for a two-verse surah cannot be mapped by position.
+    store.audioUrls = [VERSE_URLS[0]]
+
+    await store.downloadCurrentSurah()
+
+    expect(store.downloadError).toBe(true)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(store.downloadingSurah).toBe(null)
+    expect(store.downloadedSurahs).toEqual([])
+    expect(fake.urls('quran-audio-downloads')).toEqual([])
   })
 })
 
@@ -1028,7 +1079,12 @@ function stubSurahApis() {
           {
             audio_url: `https://download.quranicaudio.com/qdc/mock/${n}.mp3`,
             duration: 5000,
-            verse_timings: []
+            // One timing per ayah: anything else is rejected as untrustworthy.
+            verse_timings: Array.from({ length: SURAHS[n - 1].numberOfAyahs }, (_, i) => ({
+              verse_key: `${n}:${i + 1}`,
+              timestamp_from: i * 10,
+              timestamp_to: (i + 1) * 10
+            }))
           }
         ]
       })
