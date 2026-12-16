@@ -198,3 +198,55 @@ describe('useAudio mute-until-seek', () => {
     expect(el.volume).toBe(0.5)
   })
 })
+
+describe('useAudio seeking state', () => {
+  let wrapper
+
+  beforeEach(() => {
+    FakeAudio.instances = []
+    vi.stubGlobal('Audio', FakeAudio)
+  })
+
+  afterEach(() => {
+    if (wrapper) {
+      wrapper.unmount()
+      wrapper = null
+    }
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+
+  it('clears isSeeking after the rewind that stop() makes before a surah change', async () => {
+    const mounted = mountAudio()
+    wrapper = mounted.wrapper
+    const el = FakeAudio.instances[0]
+    el.readyState = 4
+    el.duration = 100
+    await mounted.api.playAt(URL_A, null)
+    mounted.api.pause()
+
+    mounted.api.stop()
+    // The element reports the rewind to 0 as a seek of its own.
+    el.dispatch('seeking')
+    expect(mounted.api.isSeeking.value).toBe(true)
+    el.dispatch('seeked')
+
+    expect(mounted.api.isSeeking.value).toBe(false)
+  })
+
+  it('keeps isSeeking while a queued seek has not landed', async () => {
+    const mounted = mountAudio()
+    wrapper = mounted.wrapper
+    const el = FakeAudio.instances[0]
+    el.readyState = 4
+    el.duration = 100
+    await mounted.api.playAt(URL_A, null)
+
+    mounted.api.seekTo(50000)
+    // A seeked event for an older position must not end the pending seek.
+    el.currentTime = 10
+    el.dispatch('seeked')
+
+    expect(mounted.api.isSeeking.value).toBe(true)
+  })
+})

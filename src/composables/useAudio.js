@@ -421,8 +421,17 @@ export function useAudio() {
     })
 
     el.addEventListener('seeked', () => {
-      if (el === audio) {
-        settleSeekIfAtTarget()
+      if (el !== audio) {
+        return
+      }
+      if (settleSeekIfAtTarget()) {
+        return
+      }
+      // A seek the app did not queue (stop() rewinding to 0 before a surah
+      // change) raises isSeeking through the seeking event but has no target
+      // to settle; without this the button stayed on "Seeking audio".
+      if (activeSeekTargetMs == null && pendingSeekMs == null) {
+        isSeeking.value = false
       }
     })
 
