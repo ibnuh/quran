@@ -16,10 +16,11 @@ export function notifyBeforeSwUpdate() {
 }
 
 /**
- * Drop Workbox runtime caches that hold full-surah / per-verse MP3s.
+ * Delete the legacy Workbox runtime caches for full-surah / per-verse MP3s.
+ * Older service workers stored streamed audio there as opaque responses, which
+ * cannot be sliced for Range requests and replayed as empty 206s (a Format
+ * error). The current worker never reads or writes them (vite.config.js).
  * Explicit offline downloads (AUDIO_DOWNLOAD_CACHE_NAME) are kept.
- * After a service-worker update, CacheFirst + range responses for the same URL
- * can leave the media demuxer unable to read mid-file seeks until a hard reload.
  */
 export async function clearAudioRuntimeCaches() {
   if (typeof caches === 'undefined') {
@@ -143,7 +144,7 @@ export async function shouldAnnounceServiceWorkerUpdate(registration) {
 }
 
 /**
- * Activate a waiting service worker after user consent: clear audio caches,
+ * Activate a waiting service worker after user consent: clear legacy audio caches,
  * post SKIP_WAITING, and reload on controllerchange (with timeout fallback).
  * @param {{ waiting?: ServiceWorker | null, updateSW?: ((reload?: boolean) => unknown) | null, reloadTimeoutMs?: number }} [opts]
  */
