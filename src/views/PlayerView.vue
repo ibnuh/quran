@@ -331,8 +331,13 @@ function onOnline() {
 function onOffline() {
   isOnline.value = false
 }
+// The page reloads right after this. Pause in place (which also cancels pending
+// play retries) rather than stop(): stop() rewound to 0, the verse highlight
+// followed the playhead to verse 1, and the reload opened there. Persist the
+// verse now; the URL already carries it.
 function onBeforeSwUpdate() {
-  audio.stop()
+  playback.pause()
+  store.savePreferences()
 }
 
 let headerObserver = null
