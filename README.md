@@ -20,7 +20,7 @@ A clean, focused Quran reader and audio player with synchronized word-by-word hi
 - **Sleep timer** - pause playback automatically after 5 to 60 minutes
 - **Volume control** - independent of the system volume
 - **11 themes** - Light, Dark, Black (OLED), Sepia, Midnight, Nature, Ocean, Rose, Sunset, Lavender, plus Auto (follows the OS color scheme)
-- **Offline support** - installable PWA with service worker caching for fonts, API responses, and audio files (with range-request seeking)
+- **Offline support** - installable PWA with service worker caching for fonts and API responses, and surahs downloaded for offline listening (with range-request seeking)
 - **Playback controls** - adjustable speed (0.5x-2x), repeat (verse/surah), prev/next verse and surah navigation
 - **Lock screen controls** - Media Session API integration for play/pause/skip from notification controls
 - **Auto-hide controls** - YouTube-style controls that fade out during playback, tap to toggle
